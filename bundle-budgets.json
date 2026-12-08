@@ -23,10 +23,10 @@
     "claims": [
       {
         "route": "/",
-        "kb": 227,
+        "kb": 226,
         "platform": "linux",
-        "runId": "40968096957",
-        "issue": 1166
+        "runId": "47950863277",
+        "issue": 1253
       },
       {
         "route": "/recipes",
