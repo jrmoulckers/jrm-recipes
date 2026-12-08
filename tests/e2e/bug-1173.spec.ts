@@ -45,7 +45,8 @@ for (const width of [390, 1194]) {
             { message: 'More servings must be unobscured before each native pointer action' },
           )
           .toBe(true);
-        await more.click();
+        // Keep the proven hit target; automatic click scrolling can hide it under the header.
+        await more.click({ scroll: 'none' });
         await expect(servingCount(page)).toHaveText(String(initialServings + increment));
       }
       await expect(servingCount(page)).toHaveText(String(initialServings + 2));
