@@ -95,7 +95,7 @@
     "date-fns": "^4.1.0",
     "drizzle-orm": "^0.45.2",
     "lucide-react": "^1.41.0",
-    "next": "^16.4.3",
+    "next": "^16.4.6",
     "next-cloudinary": "^7.0.0",
     "next-intl": "4.14.2",
     "postgres": "^3.4.5",
@@ -114,8 +114,8 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
     "@jrmoulckers/eslint-config": ">=0.17.0 <1.0.0",
-    "@next/bundle-analyzer": "^16.4.3",
-    "@next/eslint-plugin-next": "^16.4.3",
+    "@next/bundle-analyzer": "^16.4.6",
+    "@next/eslint-plugin-next": "^16.4.6",
     "@playwright/test": "^1.62.1",
     "@serwist/next": "^9.5.12",
     "@tailwindcss/postcss": "^4.3.3",
@@ -170,7 +170,10 @@
       "jsdom>undici": "^8.12.3",
       "source-map-js@<1.2.2": "^1.2.2",
       "vite@>=7 <7.3.7": "^7.3.7",
-      "dompurify@<3.4.17": "^3.4.17",
+      "dompurify@<3.5.0": "^3.5.1",
+      "cross-spawn@>=7 <7.1.1": "^7.1.1",
+      "ws@>=7 <7.5.14": "^7.5.14",
+      "ws@>=8 <8.23.0": "^8.23.1",
       "zod@>=4 <4.6.6": "^4.6.7"
     },
     "auditConfig": {
