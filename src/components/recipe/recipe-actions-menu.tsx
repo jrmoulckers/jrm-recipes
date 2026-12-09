@@ -1,6 +1,6 @@
 'use client';
 
-import type * as React from 'react';
+import * as React from 'react';
 import { useTranslations } from 'next-intl';
 import { MoreHorizontal } from 'lucide-react';
 
@@ -29,6 +29,8 @@ export function RecipeActionsMenu({
   label?: string;
 }) {
   const t = useTranslations('recipe');
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => setMounted(true), []);
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -37,6 +39,7 @@ export function RecipeActionsMenu({
           variant="outline"
           size="lg"
           aria-label={label ?? t('actions.moreActions')}
+          disabled={!mounted}
         >
           <MoreHorizontal aria-hidden="true" />
           {t('actions.more')}
