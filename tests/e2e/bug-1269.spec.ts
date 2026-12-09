@@ -202,19 +202,25 @@ for (const arm of ['delayed', 'ready'] as const) {
       });
     } finally {
       release();
-      await page.unrouteAll({ behavior: 'wait' });
       try {
-        await sql`delete from recipes where id = ${id} and slug = ${slug}`;
-        const [remaining] = await sql<{ count: number }[]>`
-          select count(*)::int as count from recipes where id = ${id}
-        `;
-        expect(remaining?.count, 'Exact-owned fixture must be removed').toBe(0);
+        await page.unrouteAll({ behavior: 'wait' });
       } finally {
-        await sql.end();
-        await testInfo.attach('readiness-evidence', {
-          body: JSON.stringify({ ...evidence, endedAt: new Date().toISOString() }, null, 2),
-          contentType: 'application/json',
-        });
+        try {
+          await sql`delete from recipes where id = ${id} and slug = ${slug}`;
+          const [remaining] = await sql<{ count: number }[]>`
+            select count(*)::int as count from recipes where id = ${id}
+          `;
+          expect(remaining?.count, 'Exact-owned fixture must be removed').toBe(0);
+        } finally {
+          try {
+            await sql.end();
+          } finally {
+            await testInfo.attach('readiness-evidence', {
+              body: JSON.stringify({ ...evidence, endedAt: new Date().toISOString() }, null, 2),
+              contentType: 'application/json',
+            });
+          }
+        }
       }
     }
   });
