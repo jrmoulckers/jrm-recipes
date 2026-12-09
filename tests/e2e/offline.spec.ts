@@ -1,4 +1,6 @@
+import { createId } from '@paralleldrive/cuid2';
 import { expect, test, type Page } from '@playwright/test';
+import postgres from 'postgres';
 
 import { gotoSeededRecipe } from './recipe-paths';
 
@@ -47,7 +49,18 @@ async function resumeCooking(page: Page): Promise<void> {
   await expect(page.locator('#current-step-title')).toBeVisible();
 }
 
-test('awaits resumed Cook state when hydration is delayed (#1252)', async ({ browser }) => {
+test('awaits resumed Cook state when hydration is delayed (#1252)', async ({
+  browser,
+  baseURL,
+}) => {
+  if (!baseURL || !['localhost', '127.0.0.1'].includes(new URL(baseURL).hostname)) {
+    throw new Error('The delayed-resume fixture requires the local E2E server.');
+  }
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) throw new Error('The delayed-resume fixture requires DATABASE_URL.');
+  const sql = postgres(databaseUrl, { max: 1 });
+  const recipeId = createId();
+  const slug = `delayed-resume-${recipeId}`;
   // Block service workers here so the script gate controls hydration, not transport.
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const page = await context.newPage();
@@ -59,9 +72,27 @@ test('awaits resumed Cook state when hydration is delayed (#1252)', async ({ bro
   let selectedStart = false;
 
   try {
-    const recipePath = await gotoSeededRecipe(page);
-    if (recipePath == null)
-      throw new Error('The delayed-resume control requires a seeded database.');
+    const [owner] = await sql<{ id: string; slug: string }[]>`
+      select u.id, u.slug from users u
+      join recipes r on r.author_id = u.id where r.id = 'seed_rcp_gravy'
+    `;
+    if (!owner) throw new Error('The delayed-resume fixture requires the seeded owner.');
+    // Co-creator specs edit the seed between these network loads (#1267).
+    await sql.begin(async (tx) => {
+      await tx`
+        insert into recipes (id, slug, title, author_id, visibility, status, servings)
+        values (${recipeId}, ${slug}, 'Delayed resume fixture', ${owner.id}, 'public', 'published', 4)
+      `;
+      await tx`
+        insert into recipe_ingredients (id, recipe_id, position, item)
+        values (${createId()}, ${recipeId}, 0, 'water')
+      `;
+      await tx`
+        insert into recipe_steps (id, recipe_id, position, instruction)
+        values (${createId()}, ${recipeId}, 0, 'Stir the water gently.')
+      `;
+    });
+    const recipePath = `/recipes/${owner.slug}/${slug}`;
     const cookPath = `${recipePath}/cook`;
     await page.goto(cookPath);
     await startCooking(page);
@@ -108,7 +139,15 @@ test('awaits resumed Cook state when hydration is delayed (#1252)', async ({ bro
     await expect(currentStep).toHaveText(onlineStepTitle!);
   } finally {
     releaseScripts();
-    await context.close();
+    try {
+      await context.close();
+    } finally {
+      try {
+        await sql`delete from recipes where id = ${recipeId}`;
+      } finally {
+        await sql.end();
+      }
+    }
   }
 });
 
