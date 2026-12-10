@@ -1911,6 +1911,7 @@
       },
       "servings": {
         "label": "Servings to shop for",
+        "invalid": "Enter a valid serving amount that rounds to at least 1, or leave blank to use the default.",
         "recipeMakes": "This recipe makes {count} {noun}. We'll scale the quantities to match.",
         "noSize": "This recipe has no serving size, so quantities are added as-is.",
         "scaledToFamily": "Scaled to your family of {count}."
