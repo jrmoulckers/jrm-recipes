@@ -70,7 +70,7 @@ async function installSilentSpeech(page: Page) {
       spoken,
       restore: () => {
         if (descriptor) Object.defineProperty(window, 'speechSynthesis', descriptor);
-        else delete (window as Partial<Window>).speechSynthesis;
+        else Reflect.deleteProperty(window, 'speechSynthesis');
         delete window.__bug1186Speech;
         const restored = Object.getOwnPropertyDescriptor(window, 'speechSynthesis');
         return {

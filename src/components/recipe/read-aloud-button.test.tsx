@@ -79,8 +79,7 @@ describe('ReadAloudButton recovery (#1186)', () => {
   });
 
   it('wires native failure through the real hook, clears highlights, and completes a retry', async () => {
-    const actual =
-      await vi.importActual<typeof import('~/lib/use-read-aloud')>('~/lib/use-read-aloud');
+    const actual = await vi.importActual<{ useReadAloud: typeof useReadAloud }>('~/lib/use-read-aloud');
     mockedUseReadAloud.mockImplementation(actual.useReadAloud);
     class Utterance {
       onend: (() => void) | null = null;
