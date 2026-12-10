@@ -70,7 +70,10 @@ for (const locale of SUPPORTED_LOCALES) {
       });
       await expect(chip).toBeVisible();
       await expect(page.getByRole('status').filter({ hasText: value })).toBeVisible();
-      await expect(page.getByRole('alert')).toHaveCount(0);
+      // Next.js announces route titles through its own alert, not an application error.
+      await expect(
+        page.getByRole('alert').and(page.locator(':not(#__next-route-announcer__)')),
+      ).toHaveCount(0);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
