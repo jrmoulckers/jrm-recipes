@@ -205,22 +205,25 @@ export function NutritionPanel({
       )}
 
       {flags.length > 0 && (
-        <ul aria-label={t('flagsAria')} className="mt-3 flex flex-wrap gap-1.5">
-          {flags.map((flag) => {
-            const style = LEVEL_STYLE[flag.level];
-            return (
-              <li key={flag.key}>
-                <Badge variant={style.variant}>
-                  {t('flag', {
-                    level: t(`level.${flag.level}`),
-                    nutrient: flag.label.toLowerCase(),
-                    percent: flag.percentDV,
-                  })}
-                </Badge>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="mt-3">
+          <p className="text-xs text-muted-foreground">{t('flagsAria')}</p>
+          <ul aria-label={t('flagsAria')} className="mt-1 flex flex-wrap gap-1.5">
+            {flags.map((flag) => {
+              const style = LEVEL_STYLE[flag.level];
+              return (
+                <li key={flag.key}>
+                  <Badge variant={style.variant}>
+                    {t('flag', {
+                      level: t(`level.${flag.level}`),
+                      nutrient: flag.label.toLowerCase(),
+                      percent: flag.percentDV,
+                    })}
+                  </Badge>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
 
       <dl className="mt-3 flex flex-col">
