@@ -33,6 +33,16 @@ report failures fail the job. HTML/JSON reports remain private CI artifacts;
 there is no public upload. This replaces the obsolete Lighthouse CI CLI and its
 unpatched extraction dependency without extending audit exceptions.
 
+The same-run `playwright-report` artifact retains `discovery.json` only for an
+accepted, nonempty collection. `discovery.pending.json` is the exact raw collection
+stdout, including partial or malformed output; `discovery.stderr.log` holds stderr
+separately. `discovery.status.json` records the command, exit code/signal and
+collection or validation outcome. These diagnostics are copied after HTML report
+generation so the reporter cannot erase them. A retention problem is recorded in
+`discovery.retention-error.log` and fails the step. Pending output and failure
+status are never positive inventory; a collection failure occurs before browser
+execution and does not imply a browser trace exists.
+
 ## Active `main` protection
 
 The active `Protect main` ruleset (`22511124`) permits changes only through pull
