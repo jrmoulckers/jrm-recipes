@@ -2899,6 +2899,8 @@
       "pause": "Pausieren",
       "resume": "Fortsetzen",
       "start": "Lies mir das vor",
+      "retry": "Vorlesen erneut versuchen",
+      "error": "Das Vorlesen wurde beendet, weil dein Gerät den Ton nicht wiedergeben konnte. Versuche es erneut.",
       "previousStep": "Vorheriger Rezeptschritt",
       "reReadStep": "Diesen Rezeptschritt erneut vorlesen",
       "nextStep": "Nächster Rezeptschritt",

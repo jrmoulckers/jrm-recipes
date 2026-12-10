@@ -2899,6 +2899,8 @@
       "pause": "Pausar",
       "resume": "Reanudar",
       "start": "Léemela",
+      "retry": "Volver a intentar la lectura",
+      "error": "La lectura en voz alta se detuvo porque tu dispositivo no pudo reproducir el audio. Vuelve a intentarlo.",
       "previousStep": "Paso anterior de la receta",
       "reReadStep": "Volver a leer este paso",
       "nextStep": "Siguiente paso",

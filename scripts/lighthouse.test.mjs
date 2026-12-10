@@ -17,7 +17,12 @@ const report = (score = 0.9, lcp = 2000, cls = 0.05, tbt = 100) => ({
 });
 
 function harness() {
-  const chrome = { port: 9222, kill: vi.fn().mockResolvedValue(undefined) };
+  const chrome = {
+    port: 9222,
+    userDataDir: 'owned-chrome-profile',
+    launch: vi.fn().mockResolvedValue(undefined),
+    kill: vi.fn().mockResolvedValue(undefined),
+  };
   const server = {};
   return {
     chrome,
@@ -25,7 +30,16 @@ function harness() {
     dependencies: {
       start: vi.fn().mockResolvedValue(server),
       stop: vi.fn().mockResolvedValue(undefined),
-      launchChrome: vi.fn().mockResolvedValue(chrome),
+      findChrome: vi.fn().mockReturnValue('selected-chrome'),
+      createChrome: vi.fn().mockReturnValue(chrome),
+      version: vi.fn().mockResolvedValue('Chromium 158.0.8127.0'),
+      readStartupSignals: vi.fn().mockResolvedValue({
+        status: 'read',
+        bytesRead: 42,
+        limit: 16384,
+        truncated: false,
+        signals: ['missingDisplay'],
+      }),
       audit: vi.fn().mockImplementation(async () => ({
         lhr: report(),
         report: ['<html>private report</html>', JSON.stringify(report())],
@@ -57,11 +71,18 @@ describe('private Lighthouse runner', () => {
 
   it('collects nine audits using the desktop profile, writes both report formats, and cleans up', async () => {
     const { dependencies, chrome, server } = harness();
+    const listeners = process.listeners('SIGINT');
+    chrome.launch.mockImplementation(async () => {
+      expect(process.listeners('SIGINT')).toHaveLength(listeners.length + 1);
+    });
     await runLighthouse(config, dependencies);
+    expect(process.listeners('SIGINT')).toEqual(listeners);
     expect(dependencies.start).toHaveBeenCalledWith(config.collect);
-    expect(dependencies.launchChrome).toHaveBeenCalledWith({
+    expect(dependencies.createChrome).toHaveBeenCalledWith({
+      chromePath: 'selected-chrome',
       chromeFlags: ['--headless=new', '--no-sandbox', '--disable-gpu'],
     });
+    expect(chrome.launch).toHaveBeenCalledOnce();
     expect(dependencies.audit).toHaveBeenCalledTimes(9);
     for (const [url, flags, profile] of dependencies.audit.mock.calls) {
       expect(config.collect.url).toContain(url);
@@ -69,8 +90,9 @@ describe('private Lighthouse runner', () => {
       expect(profile.settings.formFactor).toBe('desktop');
       expect(profile.settings.throttling.cpuSlowdownMultiplier).toBe(1);
     }
-    expect(dependencies.save).toHaveBeenCalledTimes(18);
-    const files = dependencies.save.mock.calls.map(([path]) => path);
+    const files = dependencies.save.mock.calls
+      .map(([path]) => path)
+      .filter((path) => path.includes('.report.'));
     expect(new Set(files).size).toBe(18);
     expect(files.every((path) => path.startsWith(resolve('.lighthouseci')))).toBe(true);
     expect(files.filter((path) => path.endsWith('.html'))).toHaveLength(9);
@@ -126,6 +148,9 @@ describe('private Lighthouse runner', () => {
     for (const failing of ['audit', 'save']) {
       const { dependencies, chrome, server } = harness();
       dependencies[failing].mockRejectedValue(new Error(`${failing} failed`));
+      if (failing === 'save') {
+        dependencies.save.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+      }
       await expect(runLighthouse(config, dependencies)).rejects.toThrow(`${failing} failed`);
       expect(chrome.kill).toHaveBeenCalledOnce();
       expect(dependencies.stop).toHaveBeenCalledWith(server);
@@ -135,7 +160,7 @@ describe('private Lighthouse runner', () => {
   it('stops the server when Chrome cannot launch or cannot clean up', async () => {
     for (const failing of ['launch', 'cleanup']) {
       const { dependencies, chrome, server } = harness();
-      if (failing === 'launch') dependencies.launchChrome.mockRejectedValue(new Error(failing));
+      if (failing === 'launch') chrome.launch.mockRejectedValue(new Error(failing));
       else chrome.kill.mockRejectedValue(new Error(failing));
       await expect(runLighthouse(config, dependencies)).rejects.toThrow(failing);
       expect(dependencies.stop).toHaveBeenCalledWith(server);
@@ -146,7 +171,7 @@ describe('private Lighthouse runner', () => {
     const { dependencies } = harness();
     dependencies.start.mockRejectedValue(new Error('server failed'));
     await expect(runLighthouse(config, dependencies)).rejects.toThrow('server failed');
-    expect(dependencies.launchChrome).not.toHaveBeenCalled();
+    expect(dependencies.createChrome).not.toHaveBeenCalled();
   });
 
   it('refuses public upload and vacuous collections before starting a process', async () => {
@@ -161,6 +186,64 @@ describe('private Lighthouse runner', () => {
     }
   });
 
+  it('retains failed-launch diagnostics before cleanup and propagates the original failure', async () => {
+    const { dependencies, chrome, server } = harness();
+    const listeners = process.listeners('SIGINT');
+    const failure = new Error('waiting for dynamic debugging port in chrome-err.log');
+    chrome.launch.mockRejectedValue(failure);
+    await expect(runLighthouse(config, dependencies)).rejects.toBe(failure);
+    expect(process.listeners('SIGINT')).toEqual(listeners);
+    expect(dependencies.readStartupSignals).toHaveBeenCalledWith(chrome.userDataDir);
+    const diagnostic = JSON.parse(dependencies.save.mock.calls.at(-1)[1]);
+    expect(diagnostic).toMatchObject({
+      executable: 'selected-chrome',
+      version: 'Chromium 158.0.8127.0',
+      stage: 'launch-failed',
+      stderr: { status: 'read', signals: ['missingDisplay'] },
+    });
+    expect(dependencies.readStartupSignals.mock.invocationCallOrder[0]).toBeLessThan(
+      chrome.kill.mock.invocationCallOrder[0],
+    );
+    expect(chrome.kill).toHaveBeenCalledOnce();
+    expect(dependencies.stop).toHaveBeenCalledWith(server);
+    expect(dependencies.audit).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes unavailable diagnostics and preserves launch errors if retention also fails', async () => {
+    for (const failing of ['read', 'save']) {
+      const { dependencies, chrome } = harness();
+      const failure = new Error('launch failure');
+      chrome.launch.mockRejectedValue(failure);
+      if (failing === 'read') dependencies.readStartupSignals.mockRejectedValue(new Error('read'));
+      else dependencies.save.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('save'));
+      await expect(runLighthouse(config, dependencies)).rejects.toBe(failure);
+      expect(dependencies.warn).toHaveBeenCalled();
+      if (failing === 'read') {
+        expect(JSON.parse(dependencies.save.mock.calls.at(-1)[1]).stderr).toEqual({
+          status: 'unavailable',
+        });
+      }
+    }
+  });
+
+  it('announces an unavailable version without replacing actual launch selection', async () => {
+    const { dependencies } = harness();
+    dependencies.version.mockRejectedValue(new Error('probe failed'));
+    await runLighthouse(config, dependencies);
+    expect(dependencies.warn).toHaveBeenCalledWith(
+      'Chrome version probe failed; no raw output retained',
+    );
+    const diagnostics = dependencies.save.mock.calls.filter(
+      ([path]) => path === resolve(config.upload.outputDir, 'chrome-startup.json'),
+    );
+    expect(diagnostics).toHaveLength(2);
+    expect(JSON.parse(diagnostics.at(-1)[1])).toMatchObject({
+      executable: 'selected-chrome',
+      versionStatus: 'unavailable',
+      stage: 'launched',
+    });
+  });
+
   it('wires CI and the package command to the same executable runner', async () => {
     const [ci, manifest, runner] = await Promise.all([
       readFile(resolve('.github/workflows/ci.yml'), 'utf8'),
@@ -171,6 +254,7 @@ describe('private Lighthouse runner', () => {
     expect(manifest.scripts.lhci).toBe('node scripts/lighthouse.mjs');
     expect(manifest.devDependencies['@lhci/cli']).toBeUndefined();
     expect(runner).toMatch(/if \(process\.argv\[1][\s\S]*await runLighthouse\(\)/);
-    expect(ci).toContain('path: .lighthouseci');
+    expect(ci).toContain('.lighthouseci/*.report.html');
+    expect(ci).toContain('.lighthouseci/*.report.json');
   });
 });

@@ -103,8 +103,6 @@ export function unresolvedSeededRecipe(
  * failure: it reads as housekeeping.
  */
 export async function gotoSeededRecipe(page: Page): Promise<string | null> {
-  const dbConfigured = await databaseIsConfigured(page);
-
   let diagnosis = 'the sitemap was never probed';
 
   for (let attempt = 1; attempt <= RESOLVE_ATTEMPTS; attempt += 1) {
@@ -132,6 +130,7 @@ export async function gotoSeededRecipe(page: Page): Promise<string | null> {
     if (attempt < RESOLVE_ATTEMPTS) await page.waitForTimeout(RESOLVE_RETRY_MS);
   }
 
+  const dbConfigured = await databaseIsConfigured(page);
   const outcome = unresolvedSeededRecipe(
     dbConfigured,
     `${diagnosis} (after ${RESOLVE_ATTEMPTS} attempts)`,
