@@ -6,11 +6,161 @@ const amounts = (page: Page) => page.locator('button[id^="ingredient-"] span.fon
 const servingCount = (page: Page) =>
   page.getByRole('button', { name: 'More servings' }).locator('..').locator('.min-w-24 span');
 
+const observeMoreHitState = (element: HTMLElement | SVGElement) => {
+  const startedAt = performance.now();
+  const rect = element.getBoundingClientRect();
+  // Sample every original grid point before diagnostic metadata reads, including after a miss.
+  const points = [0.1, 0.5, 0.9].flatMap((xFraction) =>
+    [0.1, 0.5, 0.9].map((yFraction) => {
+      const x = rect.x + rect.width * xFraction;
+      const y = rect.y + rect.height * yFraction;
+      const hit = document.elementFromPoint(x, y);
+      const target = hit === element;
+      const contains = !!hit && element.contains(hit);
+      return { xFraction, yFraction, x, y, hit, target, contains };
+    }),
+  );
+  const unobscured = [0.1, 0.5, 0.9].every((_, xIndex) =>
+    [0.1, 0.5, 0.9].every((_, yIndex) => {
+      const point = points[xIndex * 3 + yIndex]!;
+      return point.target || point.contains;
+    }),
+  );
+  const rectAfter = element.getBoundingClientRect();
+  const hitsCompletedAt = performance.now();
+  const bounds = (value: DOMRect) => ({
+    x: value.x,
+    y: value.y,
+    width: value.width,
+    height: value.height,
+    top: value.top,
+    right: value.right,
+    bottom: value.bottom,
+    left: value.left,
+  });
+  const identity = (node: Element) => ({
+    tag: node.tagName,
+    id: node.id,
+    role: node.getAttribute('role'),
+    label: node.getAttribute('aria-label'),
+    classes: (node.getAttribute('class') ?? '').slice(0, 256),
+  });
+  const ancestors = (node: Element | null) => {
+    const result: Element[] = [];
+    for (let current = node; current && result.length < 6; current = current.parentElement) {
+      result.push(current);
+    }
+    return result;
+  };
+  const targetAncestors = ancestors(element);
+  const focusedAncestors = ancestors(document.activeElement);
+  const chromeCandidates = new Set([
+    ...targetAncestors,
+    ...points.flatMap(({ hit }) => ancestors(hit)),
+    ...Array.from(
+      document.querySelectorAll('header, nav, [role="banner"], [role="navigation"]'),
+    ).flatMap(ancestors),
+  ]);
+  const chrome = Array.from(chromeCandidates)
+    .map((node) => ({ node, style: getComputedStyle(node) }))
+    .filter(
+      ({ node, style }) =>
+        style.position === 'fixed' ||
+        style.position === 'sticky' ||
+        node.matches('header, nav, [role="banner"], [role="navigation"]'),
+    )
+    .slice(0, 12)
+    .map(({ node, style }) => ({
+      ...identity(node),
+      rect: bounds(node.getBoundingClientRect()),
+      position: style.position,
+      top: style.top,
+      bottom: style.bottom,
+      zIndex: style.zIndex,
+      pointerEvents: style.pointerEvents,
+      transform: style.transform,
+    }));
+  const style = getComputedStyle(element);
+  const root = document.scrollingElement;
+  const viewport = window.visualViewport;
+  const observation = {
+    unobscured,
+    clock: {
+      source: 'browser performance.now(); milliseconds relative to performance.timeOrigin',
+      timeOrigin: performance.timeOrigin,
+      startedAt,
+      hitsCompletedAt,
+    },
+    target: {
+      ...identity(element),
+      rectBefore: bounds(rect),
+      rectAfter: bounds(rectAfter),
+      connected: element.isConnected,
+      disabled: element.matches(':disabled'),
+      pointerEvents: style.pointerEvents,
+      borderRadii: {
+        topLeft: style.borderTopLeftRadius,
+        topRight: style.borderTopRightRadius,
+        bottomRight: style.borderBottomRightRadius,
+        bottomLeft: style.borderBottomLeftRadius,
+      },
+      clip: style.clip,
+      clipPath: style.clipPath,
+      overflowX: style.overflowX,
+      overflowY: style.overflowY,
+      transform: style.transform,
+      hovered: element.matches(':hover'),
+      focusWithin: element.matches(':focus-within'),
+      hoveredAncestors: targetAncestors.filter((node) => node.matches(':hover')).map(identity),
+      focusedAncestors: focusedAncestors.map(identity),
+    },
+    points: points.map(({ hit, ...point }) => ({
+      ...point,
+      hit: hit ? identity(hit) : null,
+      ancestors: ancestors(hit).map(identity),
+    })),
+    viewport: {
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      root: root
+        ? {
+            ...identity(root),
+            scrollTop: root.scrollTop,
+            scrollLeft: root.scrollLeft,
+            clientWidth: root.clientWidth,
+            clientHeight: root.clientHeight,
+            scrollWidth: root.scrollWidth,
+            scrollHeight: root.scrollHeight,
+            scrollBehavior: getComputedStyle(root).scrollBehavior,
+          }
+        : null,
+      documentScrollBehavior: getComputedStyle(document.documentElement).scrollBehavior,
+      visual: viewport
+        ? {
+            offsetLeft: viewport.offsetLeft,
+            offsetTop: viewport.offsetTop,
+            pageLeft: viewport.pageLeft,
+            pageTop: viewport.pageTop,
+            width: viewport.width,
+            height: viewport.height,
+            scale: viewport.scale,
+          }
+        : null,
+    },
+    fontStatus: document.fonts.status,
+    chrome,
+    metadataCompletedAt: performance.now(),
+  };
+  return observation;
+};
+
 for (const width of [390, 1194]) {
   for (const entry of ['Cook', 'Cook mode']) {
     test(`${entry} preserves servings and units through Cook and back at ${width}px (#1173)`, async ({
       page,
-    }) => {
+    }, testInfo) => {
       await page.setViewportSize({ width, height: 1030 });
       const path = await gotoSeededRecipe(page);
       expect(path, 'The handoff regression requires the public seeded recipe').not.toBeNull();
@@ -23,28 +173,57 @@ for (const width of [390, 1194]) {
       const initialAmounts = await amounts(page).allTextContents();
       expect(initialAmounts.length).toBeGreaterThan(0);
       const more = page.getByRole('button', { name: 'More servings' });
+      const preparationSamples: {
+        increment: number;
+        observations: ReturnType<typeof observeMoreHitState>[];
+      }[] = [];
       for (let increment = 1; increment <= 2; increment++) {
-        // Metric and the preceding click can leave smooth scrolling in flight.
-        await more.scrollIntoViewIfNeeded();
-        await expect(more).toBeInViewport({ ratio: 1 });
-        await expect
-          .poll(
-            () =>
-              more.evaluate((element) => {
-                const rect = element.getBoundingClientRect();
-                return [0.1, 0.5, 0.9].every((x) =>
-                  [0.1, 0.5, 0.9].every((y) => {
-                    const hit = document.elementFromPoint(
-                      rect.x + rect.width * x,
-                      rect.y + rect.height * y,
-                    );
-                    return hit === element || (!!hit && element.contains(hit));
-                  }),
-                );
-              }),
-            { message: 'More servings must be unobscured before each native pointer action' },
-          )
-          .toBe(true);
+        const samples: (typeof preparationSamples)[number] = { increment, observations: [] };
+        preparationSamples.push(samples);
+        let phase = 'scrollIntoViewIfNeeded';
+        try {
+          // Metric and the preceding click can leave smooth scrolling in flight.
+          await more.scrollIntoViewIfNeeded();
+          phase = 'full viewport assertion';
+          await expect(more).toBeInViewport({ ratio: 1 });
+          phase = 'unobscured hit predicate';
+          await expect
+            .poll(
+              async () => {
+                const observation = await more.evaluate(observeMoreHitState);
+                samples.observations.push(observation);
+                return observation.unobscured;
+              },
+              { message: 'More servings must be unobscured before each native pointer action' },
+            )
+            .toBe(true);
+        } catch (failure) {
+          try {
+            await testInfo.attach('more-preparation-hit-state', {
+              body: Buffer.from(
+                JSON.stringify({
+                  diagnosticIssue: 1187,
+                  route: page.url(),
+                  viewport: page.viewportSize(),
+                  increment,
+                  failedPhase: phase,
+                  nodeCapturedAt: new Date().toISOString(),
+                  nodeClock: 'Node wall clock at failure attachment; not browser monotonic time',
+                  observationStatus: samples.observations.length
+                    ? 'Hit observations retained; inspect each boolean and point'
+                    : 'No hit observations; preparation failed before a poll observation returned',
+                  timingCaveat:
+                    'Read-only diagnostics sample all nine points even after a miss; metadata reads and serialization add timing perturbation. Chrome context is bounded to six ancestors and twelve entries; absent entries do not prove absence of obstruction.',
+                  preparationSamples,
+                }),
+              ),
+              contentType: 'application/json',
+            });
+          } catch (attachmentFailure) {
+            console.error('More preparation diagnostic attachment failed:', attachmentFailure);
+          }
+          throw failure;
+        }
         // Keep the proven hit target; automatic click scrolling can hide it under the header.
         await more.click({ scroll: 'none' });
         await expect(servingCount(page)).toHaveText(String(initialServings + increment));
