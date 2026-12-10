@@ -196,32 +196,35 @@ describe('RecipeSearchControls filter purpose names (#1195)', () => {
 
       navigation.query = 'maxTime=15&sort=quickest';
       const { rerender } = render(localizedControls());
+      const selector = (name: string) => screen.getByRole('combobox', { name });
       function expectPurposeNames() {
         expect(new Set(fieldNames).size).toBe(7);
         for (const name of fieldNames) {
           expect(screen.getAllByRole('combobox', { name })).toHaveLength(1);
         }
-        expect(screen.getByRole('combobox', { name: t('field.sort') })).toBeVisible();
+        expect(selector(t('field.sort'))).toBeVisible();
         expect(screen.getByRole('searchbox', { name: t('searchLabel') })).toBeVisible();
         expect(screen.getByRole('searchbox', { name: t('ingredientAria') })).toBeVisible();
         expect(screen.getByRole('switch', { name: t('onlyMyRecipes') })).toBeVisible();
-        for (const label of [t('field.meal'), t('field.cuisine'), t('field.tag'), t('field.dietary')]) {
-          expect(screen.getByRole('button', { name: t('facetAriaEmpty', { label }) })).toBeVisible();
+        for (const label of [
+          t('field.meal'),
+          t('field.cuisine'),
+          t('field.tag'),
+          t('field.dietary'),
+        ]) {
+          const name = t('facetAriaEmpty', { label });
+          expect(screen.getByRole('button', { name })).toBeVisible();
         }
       }
 
       expectPurposeNames();
       for (const name of macroNames) {
-        expect(screen.getByRole('combobox', { name })).toHaveTextContent(t('anyAmount'));
+        expect(selector(name)).toHaveTextContent(t('anyAmount'));
       }
-      expect(screen.getByRole('combobox', { name: t('field.difficulty') })).toHaveTextContent(
-        t('anyLevel'),
-      );
-      expect(screen.getByRole('combobox', { name: t('field.maxTime') })).toHaveTextContent(
-        t('minutesOrLess', { minutes: 15 }),
-      );
-      expect(screen.getByRole('combobox', { name: t('field.safeFor') })).toHaveTextContent(t('anyone'));
-      expect(screen.getByRole('combobox', { name: t('field.family') })).toHaveTextContent(t('anyFamily'));
+      expect(selector(t('field.difficulty'))).toHaveTextContent(t('anyLevel'));
+      expect(selector(t('field.maxTime'))).toHaveTextContent(t('minutesOrLess', { minutes: 15 }));
+      expect(selector(t('field.safeFor'))).toHaveTextContent(t('anyone'));
+      expect(selector(t('field.family'))).toHaveTextContent(t('anyFamily'));
 
       navigation.query =
         'difficulty=easy&maxTime=30&safeFor=member-fixture&group=group-fixture&minProtein=20&maxCalories=400&maxCarbs=30&sort=quickest';
@@ -236,7 +239,7 @@ describe('RecipeSearchControls filter purpose names (#1195)', () => {
         [t('field.maxCalories'), t('macroOption.maxCalories', { amount: 400 })],
         [t('field.maxCarbs'), t('macroOption.maxCarbs', { amount: 30 })],
       ] as const) {
-        expect(screen.getByRole('combobox', { name })).toHaveTextContent(value);
+        expect(selector(name)).toHaveTextContent(value);
       }
       expect(navigation.push).not.toHaveBeenCalled();
     },

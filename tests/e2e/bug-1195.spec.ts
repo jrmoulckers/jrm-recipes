@@ -4,11 +4,7 @@ import { LOCALE_COOKIE } from '../../src/config/i18n';
 
 test.use({ viewport: { width: 1280, height: 720 } });
 
-test('bug #1195: filter purpose names survive real selections from the 15-minute quick pick', async ({
-  page,
-  context,
-  baseURL,
-}) => {
+test('bug #1195: filter purpose names survive selections', async ({ page, context, baseURL }) => {
   if (!baseURL) throw new Error('The filter naming regression requires the local E2E server.');
   await context.addCookies([{ name: LOCALE_COOKIE, value: 'en', url: baseURL }]);
   await page.goto('/recipes');
@@ -48,7 +44,8 @@ test('bug #1195: filter purpose names survive real selections from the 15-minute
   }
   await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveText('Quickest');
   await expect(page.getByRole('searchbox', { name: 'Search recipes', exact: true })).toBeVisible();
-  await expect(page.getByRole('searchbox', { name: 'Filter by ingredient', exact: true })).toBeVisible();
+  const ingredient = page.getByRole('searchbox', { name: 'Filter by ingredient', exact: true });
+  await expect(ingredient).toBeVisible();
 
   const selections = [
     { name: 'Difficulty', option: 'Easy', key: 'difficulty', value: 'easy' },
