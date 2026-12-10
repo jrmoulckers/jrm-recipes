@@ -47,7 +47,7 @@ function focusIngredientCorrection(ingredientId: string): boolean {
   if (focusTarget()) return true;
   const recipeTab = document.getElementById('recipe-tab-trigger');
   if (!(recipeTab instanceof HTMLButtonElement)) return false;
-  recipeTab.click();
+  recipeTab.focus({ preventScroll: true });
   window.setTimeout(() => {
     if (!focusTarget()) recipeTab.focus();
   });

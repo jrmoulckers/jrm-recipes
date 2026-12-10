@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useTranslations } from 'next-intl';
 
 import { ErrorState } from '~/components/layout/error-state';
 
@@ -16,6 +17,8 @@ export default function ErrorBoundary({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const t = useTranslations('errors.route');
+
   React.useEffect(() => {
     // Log for diagnostics without ever surfacing the message/stack in the UI.
     console.error(error);
@@ -23,7 +26,11 @@ export default function ErrorBoundary({
 
   return (
     <ErrorState
-      description="A hiccup in the kitchen. We couldn't finish loading this page. You can try again, or head back home."
+      title={t('title')}
+      description={t('pageDescription')}
+      retryLabel={t('retry')}
+      homeLabel={t('home')}
+      referenceLabel={t('reference')}
       digest={error.digest}
       onReset={reset}
     />

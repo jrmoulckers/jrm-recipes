@@ -578,6 +578,7 @@
     "eyebrow": "Step-by-step recipe",
     "heading": "Add a recipe",
     "description": "Take your time. Your progress is saved on this device.",
+    "descriptionWithoutDraft": "Your progress isn't saved on this device while you're signed out. Keep this tab open to continue working.",
     "planLimitTitle": "You've reached your plan's limit",
     "toast": {
       "created": "Recipe created"
@@ -1617,6 +1618,15 @@
     }
   },
   "errors": {
+    "route": {
+      "title": "Something went wrong",
+      "pageDescription": "A hiccup in the kitchen. We couldn't finish loading this page. You can try again, or head back home.",
+      "sectionDescription": "A hiccup in the kitchen. We couldn't finish loading this section. You can try again, or head back home.",
+      "viewDescription": "A hiccup in the kitchen. We couldn't finish loading this view. You can try again, or head back home.",
+      "retry": "Try again",
+      "home": "Go home",
+      "reference": "Reference:"
+    },
     "default": "That didn't go through. Please try again.",
     "NOT_AUTHENTICATED": "Please sign in to do that.",
     "UNAUTHENTICATED": "Please sign in to do that.",
