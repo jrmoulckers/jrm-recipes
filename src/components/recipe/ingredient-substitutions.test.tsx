@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render as rtlRender, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render as rtlRender, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
@@ -119,11 +119,10 @@ describe('IngredientSubstitutions dialog names (#1193)', () => {
       }),
     ];
 
-    // Batch real opener activations so outside-focus dismissal does not serialize this ID check.
-    act(() => {
-      for (const trigger of triggers) fireEvent.click(trigger);
-    });
-    expect(await screen.findAllByRole('dialog')).toHaveLength(3);
+    for (const [index, trigger] of triggers.entries()) {
+      fireEvent.click(trigger);
+      expect(await screen.findAllByRole('dialog')).toHaveLength(index + 1);
+    }
     const titleIds = triggers.map((trigger, index) => {
       const dialogId = trigger.getAttribute('aria-controls');
       expect(dialogId).toBeTruthy();
@@ -209,9 +208,7 @@ describe('IngredientSubstitutions localization', () => {
 
     await user.click(screen.getByRole('button', { name: /sustituciones para/i }));
 
-    const dialog = await screen.findByRole('dialog', {
-      name: '¿Te quedaste sin mayonnaise?',
-    });
+    const dialog = await screen.findByRole('dialog', { name: '¿Te quedaste sin mayonnaise?' });
     const title = within(dialog).getByText('¿Te quedaste sin mayonnaise?', { exact: true });
     expect(title).toBeVisible();
     expect(title.id).not.toBe('');

@@ -79,18 +79,10 @@ for (const locale of ['en', 'es'] as const) {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
-    // Activate actual openers in one task; keyboard and outside-focus behavior is covered above.
-    await page.getByRole('button').evaluateAll(
-      (buttons, names) => {
-        for (const name of names) {
-          const trigger = buttons.find((button) => button.getAttribute('aria-label') === name);
-          if (!(trigger instanceof HTMLButtonElement)) throw new Error(`Missing opener: ${name}`);
-          trigger.click();
-        }
-      },
-      triggerNames,
-    );
-    await expect(page.getByRole('dialog')).toHaveCount(2);
+    for (const [index, trigger] of triggers.entries()) {
+      await trigger.evaluate((button) => button.click());
+      await expect(page.getByRole('dialog')).toHaveCount(index + 1);
+    }
 
     const dialogIds: string[] = [];
     const titleIds: string[] = [];
