@@ -20,7 +20,9 @@ for (const { locale, messages } of catalogs) {
     const recipePath = await gotoSeededRecipe(page);
     if (!recipePath)
       throw new Error('The announcement regression requires the public seeded recipe');
-    await page.context().addCookies([{ name: LOCALE_COOKIE, value: locale, url: page.url() }]);
+    await page
+      .context()
+      .addCookies([{ name: LOCALE_COOKIE, value: locale, url: new URL(page.url()).origin }]);
     await page.goto(`${recipePath}/cook`);
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     await page.getByTestId('cook-mode-start').click();
