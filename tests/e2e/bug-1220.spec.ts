@@ -19,7 +19,9 @@ test('ordinary editor retains malformed quantities with correction feedback befo
   const edit = page.getByRole('button', { name: 'Edit', exact: true });
   const feedback = 'Enter a valid number or fraction, or leave the quantity blank.';
   const notice = 'A preview of how this recipe will appear to cooks. Nothing is saved yet.';
-  const previewIngredient = page.getByRole('listitem').filter({ hasText: 'Bug loop flour control' });
+  const previewIngredient = page
+    .getByRole('listitem')
+    .filter({ hasText: 'Bug loop flour control' });
 
   await quantity.fill('1 1/2');
   await preview.click();

@@ -707,7 +707,8 @@
     },
     "validation": {
       "titleToast": "Tu receta necesita un título.",
-      "groupToast": "Elige un grupo o cambia la visibilidad de la receta."
+      "groupToast": "Elige un grupo o cambia la visibilidad de la receta.",
+      "quantity": "Introduce un número o una fracción válidos, o deja la cantidad en blanco."
     },
     "nav": {
       "aria": "Secciones de la receta",
