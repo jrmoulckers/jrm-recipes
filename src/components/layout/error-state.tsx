@@ -3,7 +3,7 @@ import { Home, RotateCcw, TriangleAlert } from 'lucide-react';
 import { cn } from '~/lib/utils';
 import { Button, buttonVariants } from '~/components/ui/button';
 
-/* eslint-disable i18next/no-literal-string --
+/*
  * Deliberately not localized. This panel is the last-resort error boundary: it
  * renders from `global-error.tsx`, which REPLACES the root layout and therefore
  * runs with no NextIntlClientProvider above it. Calling `useTranslations` here

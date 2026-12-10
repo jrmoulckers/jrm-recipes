@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
-import deMessages from '../../src/messages/de.json';
-import arMessages from '../../src/messages/ar.json';
+import deMessages from '../../src/messages/de.json' with { type: 'json' };
+import arMessages from '../../src/messages/ar.json' with { type: 'json' };
 
 test.use({ viewport: { width: 375, height: 667 } });
 
