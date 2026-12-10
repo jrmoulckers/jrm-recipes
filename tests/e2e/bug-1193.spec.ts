@@ -33,7 +33,8 @@ for (const locale of ['en', 'es'] as const) {
       await expect(dialog).toHaveAttribute('aria-labelledby', titleId!);
       await expect(dialog).not.toHaveAttribute('aria-modal', 'true');
       const uniqueTitle = await title.evaluate((element) => {
-        const matches = [...document.querySelectorAll('[id]')].filter(({ id }) => id === element.id);
+        const elements = [...document.querySelectorAll('[id]')];
+        const matches = elements.filter(({ id }) => id === element.id);
         return document.getElementById(element.id) === element && matches.length === 1;
       });
       expect(uniqueTitle).toBe(true);
@@ -80,7 +81,12 @@ for (const locale of ['en', 'es'] as const) {
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
     for (const [index, trigger] of triggers.entries()) {
-      await trigger.evaluate((button) => button.click());
+      await trigger.evaluate((button) => {
+        if (!(button instanceof HTMLButtonElement)) {
+          throw new Error('Expected a substitution button');
+        }
+        button.click();
+      });
       await expect(page.getByRole('dialog')).toHaveCount(index + 1);
     }
 
@@ -103,7 +109,8 @@ for (const locale of ['en', 'es'] as const) {
       expect(titleId).toBeTruthy();
       await expect(dialog).toHaveAttribute('aria-labelledby', titleId!);
       const uniqueTitle = await title.evaluate((element) => {
-        const matches = [...document.querySelectorAll('[id]')].filter(({ id }) => id === element.id);
+        const elements = [...document.querySelectorAll('[id]')];
+        const matches = elements.filter(({ id }) => id === element.id);
         return document.getElementById(element.id) === element && matches.length === 1;
       });
       expect(uniqueTitle).toBe(true);

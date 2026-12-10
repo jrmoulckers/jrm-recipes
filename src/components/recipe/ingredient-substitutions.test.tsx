@@ -90,7 +90,8 @@ describe('IngredientSubstitutions dialog names (#1193)', () => {
       expect(title.id).not.toBe('');
       expect(dialog).toHaveAttribute('aria-labelledby', title.id);
       expect(document.getElementById(title.id)).toBe(title);
-      expect([...document.querySelectorAll('[id]')].filter(({ id }) => id === title.id)).toHaveLength(1);
+      const elements = [...document.querySelectorAll('[id]')];
+      expect(elements.filter(({ id }) => id === title.id)).toHaveLength(1);
       titleIds.push(title.id);
       await user.keyboard('{Escape}');
     }
