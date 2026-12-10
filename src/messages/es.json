@@ -967,6 +967,7 @@
       "linkEnabled": "Enlace para compartir activado",
       "linkCopied": "Enlace de la receta copiado",
       "copyError": "No se pudo copiar el enlace",
+      "shareError": "No se pudo compartir la receta. Abre Compartir y elige Copiar enlace para compartirla de otra forma.",
       "personalizedCopied": "Enlace personalizado copiado: listo para regalar"
     },
     "personalize": {
