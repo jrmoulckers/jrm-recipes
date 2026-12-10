@@ -71,6 +71,7 @@ for (const locale of SUPPORTED_LOCALES) {
       await expect(chip).toBeVisible();
       await expect(page.getByRole('status').filter({ hasText: value })).toBeVisible();
       // Next.js announces route titles through its own alert, not an application error.
+      await expect(page.locator('#__next-route-announcer__')).toHaveText(await page.title());
       await expect(
         page.getByRole('alert').and(page.locator(':not(#__next-route-announcer__)')),
       ).toHaveCount(0);
