@@ -83,7 +83,10 @@ for (const width of [1194, 739]) {
       document.documentElement.dataset.navigationRegression = '1176';
     });
     for (const name of ['Followers', 'Following']) {
-      await page.locator('main').getByRole('link', { name: new RegExp(name, 'i') }).click();
+      await page
+        .locator('main')
+        .getByRole('link', { name: new RegExp(name, 'i') })
+        .click();
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
       await expectBottomTabs(page);
       await page.getByRole('link', { name: cookName, exact: true }).click();
