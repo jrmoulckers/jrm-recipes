@@ -182,9 +182,10 @@ describe.each([
     assertAmounts('874', '2');
 
     fireEvent.click(within(region).getByRole('button', { name: copy.wholeRecipe }));
-    expect(
-      within(region).getByRole('button', { name: copy.wholeRecipe }),
-    ).toHaveAttribute('aria-pressed', 'true');
+    expect(within(region).getByRole('button', { name: copy.wholeRecipe })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect(assertFlags()).toBe(initialFlags);
     expect(within(region).queryByText(copy.amountsPerServing)).not.toBeInTheDocument();
     assertAmounts('3,496', '8');
