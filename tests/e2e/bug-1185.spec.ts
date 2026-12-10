@@ -2,10 +2,10 @@ import { createId } from '@paralleldrive/cuid2';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
-import arMessages from '../../src/messages/ar.json';
-import deMessages from '../../src/messages/de.json';
-import enMessages from '../../src/messages/en.json';
-import esMessages from '../../src/messages/es.json';
+import arMessages from '../../src/messages/ar.json' with { type: 'json' };
+import deMessages from '../../src/messages/de.json' with { type: 'json' };
+import enMessages from '../../src/messages/en.json' with { type: 'json' };
+import esMessages from '../../src/messages/es.json' with { type: 'json' };
 import { gotoSeededRecipe } from './recipe-paths';
 
 for (const { locale, messages } of [
@@ -32,7 +32,10 @@ for (const { locale, messages } of [
         throw new Error('The dietary badge fixture requires a local DATABASE_URL.');
       }
       const seededPath = await gotoSeededRecipe(page);
-      expect(seededPath, 'The dietary badge regression requires the seeded database').not.toBeNull();
+      expect(
+        seededPath,
+        'The dietary badge regression requires the seeded database',
+      ).not.toBeNull();
       const sql = postgres(databaseUrl, { max: 1 });
       const recipeId = createId();
       const slug = `bug-1185-${recipeId}`;
