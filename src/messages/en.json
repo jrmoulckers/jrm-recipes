@@ -106,7 +106,9 @@
     "recipesHeading": "Recipes",
     "allResults": "Search all recipes for “{q}”",
     "empty": "No results for “{q}”",
-    "loading": "Searching…"
+    "loading": "Searching…",
+    "unavailable": "Recipe search is unavailable. Try again.",
+    "retry": "Try again"
   },
   "cook": {
     "timer": {
