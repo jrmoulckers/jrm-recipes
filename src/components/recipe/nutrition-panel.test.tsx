@@ -181,15 +181,15 @@ describe.each([
     expect(within(region).getByText(copy.amountsPerServing)).toBeVisible();
     assertAmounts('874', '2');
 
-    fireEvent.click(within(region).getByRole('button', { name: copy.wholeRecipe, exact: true }));
+    fireEvent.click(within(region).getByRole('button', { name: copy.wholeRecipe }));
     expect(
-      within(region).getByRole('button', { name: copy.wholeRecipe, exact: true }),
+      within(region).getByRole('button', { name: copy.wholeRecipe }),
     ).toHaveAttribute('aria-pressed', 'true');
     expect(assertFlags()).toBe(initialFlags);
     expect(within(region).queryByText(copy.amountsPerServing)).not.toBeInTheDocument();
     assertAmounts('3,496', '8');
 
-    fireEvent.click(within(region).getByRole('button', { name: copy.perServing, exact: true }));
+    fireEvent.click(within(region).getByRole('button', { name: copy.perServing }));
     expect(assertFlags()).toBe(initialFlags);
     expect(within(region).getByText(copy.amountsPerServing)).toBeVisible();
     assertAmounts('874', '2');
@@ -202,7 +202,7 @@ describe.each([
       </IntlWrapper>,
     );
     for (const basis of [copy.perServing, copy.wholeRecipe, copy.perServing]) {
-      fireEvent.click(screen.getByRole('button', { name: basis, exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: basis }));
       expect(screen.queryByText(copy.flagsAria, { exact: true })).not.toBeInTheDocument();
       expect(screen.queryByRole('list', { name: copy.flagsAria })).not.toBeInTheDocument();
     }
