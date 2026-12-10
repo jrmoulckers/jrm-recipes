@@ -76,7 +76,8 @@ for (const { locale, messages } of localeCases) {
       exact: true,
     });
     await expect(print).toBeVisible();
-    expect(await actions.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+    const parentHasFocus = await actions.evaluate((el) => el.contains(document.activeElement));
+    expect(parentHasFocus).toBe(true);
     await expect(page.getByRole('menu')).toHaveCount(0);
 
     const addToList = actions.getByRole('button', {
@@ -88,7 +89,8 @@ for (const { locale, messages } of localeCases) {
     await expect(nested).toBeVisible();
     await expect(page.getByRole('dialog', { includeHidden: true })).toHaveCount(2);
     await expect(nested).toHaveAttribute('aria-modal', 'true');
-    expect(await nested.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+    const childHasFocus = await nested.evaluate((el) => el.contains(document.activeElement));
+    expect(childHasFocus).toBe(true);
     await nested.getByRole('button', { name: messages.shopping.add.cancel, exact: true }).click();
     await expect(nested).not.toBeVisible();
     await expect(actions).toBeVisible();

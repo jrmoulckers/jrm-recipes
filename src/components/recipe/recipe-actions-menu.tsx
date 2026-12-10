@@ -29,6 +29,7 @@ export function RecipeActionsMenu({
   label?: string;
 }) {
   const t = useTranslations('recipe');
+  const actionLabel = label ?? t('actions.moreActions');
   const [mounted, setMounted] = React.useState(false);
   React.useEffect(() => setMounted(true), []);
   return (
@@ -38,7 +39,7 @@ export function RecipeActionsMenu({
           type="button"
           variant="outline"
           size="lg"
-          aria-label={label ?? t('actions.moreActions')}
+          aria-label={actionLabel}
           disabled={!mounted}
         >
           <MoreHorizontal aria-hidden="true" />
@@ -47,6 +48,7 @@ export function RecipeActionsMenu({
       </PopoverTrigger>
       <PopoverContent
         align="end"
+        aria-label={actionLabel}
         className={cn(
           'flex max-h-[var(--radix-popover-content-available-height)] w-60 flex-col gap-1 overflow-y-auto overscroll-contain p-1.5 [&>*]:shrink-0',
           // Normalize the heterogeneous child buttons/links into consistent,
