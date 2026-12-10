@@ -90,7 +90,7 @@ describe.each(SUPPORTED_LOCALES)('dietary active chips in %s (#1230)', (locale) 
       const chips = screen.getByRole('list', { name: t('activeFiltersAria') });
       fireEvent.click(
         within(chips).getByRole('button', {
-          name: `${t('chip.diet', { value: catalog.classificationNames.vegetarian })} ${t('removeFilter')}`,
+          name: `${t('chip.diet', { value: catalog.classificationNames.vegetarian })}${t('removeFilter')}`,
         }),
       );
       expect(lastParams().getAll('diet')).toEqual(['dairy-free', 'vegan']);
