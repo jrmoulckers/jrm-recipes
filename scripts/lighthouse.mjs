@@ -1,14 +1,55 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, open, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 
-import { launch } from 'chrome-launcher';
+import { getChromePath, Launcher } from 'chrome-launcher';
 import lighthouse from 'lighthouse';
 import desktop from 'lighthouse/core/config/desktop-config.js';
 
 import configuration from '../lighthouserc.cjs';
+
+const execute = promisify(execFile);
+const startupLogLimit = 16384;
+
+async function chromeVersion(executable) {
+  const { stdout } = await execute(executable, ['--version'], { maxBuffer: 4096 });
+  const version = stdout.match(/\b(?:Google Chrome(?: for Testing)?|Chromium) \d+(?:\.\d+){3}\b/)?.[0];
+  if (!version) throw new Error('Unrecognized Chrome version output');
+  return version;
+}
+
+async function startupSignals(directory) {
+  const log = await open(resolve(directory, 'chrome-err.log'), 'r');
+  try {
+    const buffer = Buffer.alloc(startupLogLimit);
+    const { bytesRead } = await log.read(buffer, 0, buffer.length, 0);
+    const text = buffer.subarray(0, bytesRead).toString('utf8');
+    return {
+      status: 'read',
+      bytesRead,
+      limit: startupLogLimit,
+      truncated: (await log.stat()).size > bytesRead,
+      // Only fixed classifications leave the profile directory, never raw stderr.
+      signals: Object.entries({
+        devtoolsListening: /DevTools listening on/,
+        missingLibrary: /error while loading shared libraries/,
+        missingDisplay: /Missing X server|DISPLAY/,
+        sandbox: /[Ss]andbox/,
+        dbus: /[Dd][Bb]us|dbus/,
+        permissionDenied: /Permission denied/,
+        resourceExhaustion: /No space left|Cannot allocate memory|Too many open files/,
+        crash: /[Ff]atal|[Ss]egmentation fault|[Cc]rash/,
+      })
+        .filter(([, pattern]) => pattern.test(text))
+        .map(([name]) => name),
+    };
+  } finally {
+    await log.close();
+  }
+}
 
 export function checkBudgets(reports, assertions, warn = console.warn) {
   if (!reports.length) throw new Error('Lighthouse returned no reports');
@@ -100,7 +141,10 @@ export async function runLighthouse(
   {
     start = startServer,
     stop = stopServer,
-    launchChrome = launch,
+    findChrome = getChromePath,
+    createChrome = (options) => new Launcher(options),
+    version = chromeVersion,
+    readStartupSignals = startupSignals,
     audit = lighthouse,
     makeDirectory = mkdir,
     save = writeFile,
@@ -118,10 +162,50 @@ export async function runLighthouse(
   await makeDirectory(upload.outputDir, { recursive: true });
   const server = await start(collect);
   let chrome;
+  const startup = {
+    node: process.version,
+    platform: process.platform,
+    arch: process.arch,
+    stage: 'selecting',
+  };
+  const saveStartup = () =>
+    save(resolve(upload.outputDir, 'chrome-startup.json'), JSON.stringify(startup, null, 2) + '\n');
   try {
-    chrome = await launchChrome({
+    startup.executable = findChrome();
+    try {
+      startup.version = await version(startup.executable);
+      startup.versionStatus = 'read';
+    } catch {
+      startup.versionStatus = 'unavailable';
+      warn('Chrome version probe failed; no raw output retained');
+    }
+    chrome = createChrome({
+      chromePath: startup.executable,
       chromeFlags: ['--headless=new', ...collect.settings.chromeFlags.split(/\s+/)],
     });
+    startup.stage = 'launching';
+    await saveStartup();
+    try {
+      await chrome.launch();
+    } catch (error) {
+      startup.stage = 'launch-failed';
+      try {
+        startup.stderr = chrome.userDataDir
+          ? await readStartupSignals(chrome.userDataDir)
+          : { status: 'profile-not-created' };
+      } catch {
+        startup.stderr = { status: 'unavailable' };
+        warn('Chrome startup stderr could not be inspected; no raw output retained');
+      }
+      try {
+        await saveStartup();
+      } catch {
+        warn('Chrome startup diagnostic retention failed; preserving the launch failure');
+      }
+      throw error;
+    }
+    startup.stage = 'launched';
+    await saveStartup();
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     for (const [route, url] of collect.url.entries()) {
       const reports = [];

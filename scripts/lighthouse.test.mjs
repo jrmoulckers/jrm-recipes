@@ -32,7 +32,6 @@ function harness() {
       stop: vi.fn().mockResolvedValue(undefined),
       findChrome: vi.fn().mockReturnValue('selected-chrome'),
       createChrome: vi.fn().mockReturnValue(chrome),
-      launchChrome: vi.fn().mockResolvedValue(chrome),
       version: vi.fn().mockResolvedValue('Chromium 158.0.8127.0'),
       readStartupSignals: vi.fn().mockResolvedValue({
         status: 'read',
@@ -183,7 +182,6 @@ describe('private Lighthouse runner', () => {
     const { dependencies, chrome, server } = harness();
     const failure = new Error('waiting for dynamic debugging port in chrome-err.log');
     chrome.launch.mockRejectedValue(failure);
-    dependencies.launchChrome.mockRejectedValue(failure);
     await expect(runLighthouse(config, dependencies)).rejects.toBe(failure);
     expect(dependencies.readStartupSignals).toHaveBeenCalledWith(chrome.userDataDir);
     const diagnostic = JSON.parse(dependencies.save.mock.calls.at(-1)[1]);
@@ -242,6 +240,7 @@ describe('private Lighthouse runner', () => {
     expect(manifest.scripts.lhci).toBe('node scripts/lighthouse.mjs');
     expect(manifest.devDependencies['@lhci/cli']).toBeUndefined();
     expect(runner).toMatch(/if \(process\.argv\[1][\s\S]*await runLighthouse\(\)/);
-    expect(ci).toContain('path: .lighthouseci');
+    expect(ci).toContain('.lighthouseci/*.report.html');
+    expect(ci).toContain('.lighthouseci/*.report.json');
   });
 });

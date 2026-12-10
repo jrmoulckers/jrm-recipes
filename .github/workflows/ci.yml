@@ -254,75 +254,6 @@ jobs:
       - name: Verify vendored engineering configs
         run: node scripts/vendor-configs.mjs --check
 
-  # Temporary #1219 resolver utility. Not validation; remove before final #1292 CI.
-  playwright-lock-artifact:
-    name: One-off Playwright lock artifact
-    if: github.event_name == 'pull_request' && github.head_ref == 'jrmoulckers-ubiquitous-lamp'
-    needs: dispatch-guard
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - name: Checkout literal resolver source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: dc4616afef5917fca77ea31f3d8f3652f04d531d
-      - name: Setup pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: 10.6.1
-          run_install: false
-      - name: Setup Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24.15.0
-          registry-url: https://npm.pkg.github.com
-          scope: '@jrmoulckers'
-      - name: Generate artifact only
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { createHash } from 'node:crypto';
-          import { execFileSync, spawnSync } from 'node:child_process';
-          import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
-          const source = 'dc4616afef5917fca77ea31f3d8f3652f04d531d';
-          const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
-          const inputs = ['.npmrc', 'package.json', 'pnpm-lock.yaml'];
-          const args = ['update', '@playwright/test@1.64.0', '--save-exact', '--lockfile-only', '--ignore-scripts'];
-          const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-          if (head !== source) throw new Error('Resolver source mismatch');
-          const receipt = {
-            source, runId: process.env.GITHUB_RUN_ID, runAttempt: process.env.GITHUB_RUN_ATTEMPT,
-            node: process.version,
-            pnpm: execFileSync('pnpm', ['--version'], { encoding: 'utf8' }).trim(),
-            command: ['pnpm', ...args],
-            inputs: Object.fromEntries(inputs.map(path => [path, hash(path)])),
-          };
-          const result = spawnSync('pnpm', args, { stdio: 'inherit' });
-          receipt.status = result.status;
-          receipt.signal = result.signal;
-          receipt.spawnError = result.error?.code ?? null;
-          receipt.outputs = Object.fromEntries(['package.json', 'pnpm-lock.yaml'].map(path => [path, hash(path)]));
-          mkdirSync('lock-artifact');
-          for (const path of ['package.json', 'pnpm-lock.yaml']) copyFileSync(path, `lock-artifact/${path}`);
-          writeFileSync('lock-artifact/receipt.json', JSON.stringify(receipt, null, 2) + '\n');
-          if (result.error || result.signal || result.status !== 0) process.exitCode = 1;
-          NODE
-      - name: Retain resolver result and receipt
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: playwright-1.64.0-lock-artifact
-          path: |
-            lock-artifact/package.json
-            lock-artifact/pnpm-lock.yaml
-            lock-artifact/receipt.json
-          if-no-files-found: error
-          retention-days: 7
-
   # Typecheck, unit tests, and the single production build share one canonical
   # install. The build command preserves Recipes' route budgets, then packages
   # hidden Next/Serwist output into a non-hidden artifact for downstream jobs.
@@ -708,6 +639,48 @@ jobs:
       - name: Seed demo data
         run: pnpm db:seed
 
+      - name: Verify safe Chrome launch-failure retention through the CLI
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { spawnSync } from 'node:child_process';
+          import { writeFileSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
+          import { resolve } from 'node:path';
+          const executable = resolve('.lighthouse-chrome-probe.mjs');
+          const canary = 'private-startup-canary-must-not-leave-stderr';
+          writeFileSync(executable, `#!/usr/bin/env node
+          import { writeSync } from 'node:fs';
+          if (process.argv.includes('--version')) console.log('Chromium 0.0.0.0');
+          else writeSync(2, 'Missing X server ${canary}\\n' + 'x'.repeat(20000) + 'error while loading shared libraries');
+          `, { mode: 0o700 });
+          try {
+            const result = spawnSync(process.execPath, ['scripts/lighthouse.mjs'], {
+              env: { ...process.env, CHROME_PATH: executable },
+              encoding: 'utf8',
+              maxBuffer: 1024 * 1024,
+            });
+            assert.ifError(result.error);
+            assert.equal(result.signal, null, 'probe must finish normally');
+            assert.notEqual(result.status, 0, 'launch failure must remain nonzero');
+            assert.match(result.stderr, /waiting for dynamic debugging port in chrome-err.log/);
+            const raw = readFileSync('.lighthouseci/chrome-startup.json', 'utf8');
+            const diagnostic = JSON.parse(raw);
+            assert.equal(diagnostic.stage, 'launch-failed', 'CLI must retain the failed launch');
+            assert.equal(diagnostic.executable, executable);
+            assert.equal(diagnostic.version, 'Chromium 0.0.0.0');
+            assert.equal(diagnostic.stderr.status, 'read');
+            assert.equal(diagnostic.stderr.bytesRead, 16384);
+            assert.equal(diagnostic.stderr.truncated, true);
+            assert.deepEqual(diagnostic.stderr.signals, ['missingDisplay']);
+            assert.ok(!raw.includes(canary), 'raw stderr must not leave the profile');
+            renameSync('.lighthouseci/chrome-startup.json', '.lighthouseci/chrome-startup-probe.json');
+            writeFileSync('.lighthouseci/not-a-report.txt', 'upload-selection-canary');
+            console.log('CLI launch failure propagated; bounded allowlisted diagnostics retained without raw stderr.');
+          } finally {
+            unlinkSync(executable);
+          }
+          NODE
+
       - name: Lighthouse
         run: pnpm lhci
 
@@ -716,8 +689,14 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: lighthouse-reports
-          path: .lighthouseci
-          if-no-files-found: ignore
+          path: |
+            .lighthouseci/*.report.html
+            .lighthouseci/*.report.json
+            .lighthouseci/chrome-startup.json
+            .lighthouseci/chrome-startup-probe.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
 
   # One check that summarises every gate above (#672). Two reasons it exists:
   #

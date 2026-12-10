@@ -33,6 +33,31 @@ report failures fail the job. HTML/JSON reports remain private CI artifacts;
 there is no public upload. This replaces the obsolete Lighthouse CI CLI and its
 unpatched extraction dependency without extending audit exceptions.
 
+The private `lighthouse-reports` artifact explicitly includes only
+`.lighthouseci/*.report.html`, `*.report.json`, `chrome-startup.json`, and
+`chrome-startup-probe.json`, with hidden-file inclusion enabled and seven-day
+retention. Missing selected output fails the upload. A complete measurement
+population is nine HTML/JSON pairs: three routes times three runs. A green job
+does **not** establish numerical compliance with the four warning-level
+assertions; inspect the reports and warnings. Static bundle budgets remain hard.
+
+`chrome-startup.json` records the selected executable passed to the launcher,
+its probed version (or an explicit unavailable state), runtime, and launch stage.
+On launch failure it records fixed diagnostic classifications from at most the
+first 16 KiB of Chrome stderr, the byte limit, and truncation/read status, before
+cleaning up Chrome and the server. It never copies raw stderr, browser profiles,
+cookies, environment variables, or arbitrary error messages. These classifications
+are clues, not a root-cause diagnosis. The original launch rejection still fails
+the runner even if diagnostic retention also fails.
+
+Before real audits, CI drives a synthetic failed Chrome launch through the actual
+CLI and verifies nonzero propagation, executable/version identity, truncation,
+and exclusion of a raw-stderr canary. Its separate summary is
+`chrome-startup-probe.json`; it is not a measurement report. The subsequent
+normal run overwrites `chrome-startup.json` with the real executable and stage.
+Neither that controlled failure nor a later successful launch establishes the
+cause of the historical #1277 startup failure, whose raw diagnostic was lost.
+
 The same-run `playwright-report` artifact retains `discovery.json` only for an
 accepted, nonempty collection. `discovery.pending.json` is the exact raw collection
 stdout, including partial or malformed output; `discovery.stderr.log` holds stderr
