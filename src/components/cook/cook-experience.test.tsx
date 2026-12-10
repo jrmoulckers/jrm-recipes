@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render as rtlRender, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as React from 'react';
 
@@ -101,6 +101,89 @@ function makeRecipe(overrides: Partial<CookRecipe> = {}): CookRecipe {
     ...overrides,
   };
 }
+
+describe('Cook custom timer numeric drafts (issue #1183)', () => {
+  beforeEach(() => localStorage.clear());
+
+  function timerForm() {
+    render(<CookExperience recipe={makeRecipe()} />);
+    const panel = screen.getByRole('region', { name: 'Timers' });
+    return {
+      panel,
+      minutes: within(panel).getByLabelText('Minutes'),
+      seconds: within(panel).getByLabelText<HTMLInputElement>('Seconds'),
+      label: within(panel).getByLabelText('Timer label'),
+      add: within(panel).getByRole('button', { name: 'Add' }),
+    };
+  }
+
+  it.each([
+    ['1e2', '0', '1:40:00'],
+    ['2e1', '0', '20:00'],
+    ['1', '2e1', '1:20'],
+    ['100', '0', '1:40:00'],
+    ['', '59', '0:59'],
+    ['2', '', '2:00'],
+  ])('submits complete numeric drafts %s:%s as %s', (minutes, seconds, expected) => {
+    const form = timerForm();
+    fireEvent.change(form.label, { target: { value: 'Numeric regression' } });
+    fireEvent.input(form.minutes, { target: { value: minutes } });
+    fireEvent.input(form.seconds, { target: { value: seconds } });
+    expect(form.add).toBeEnabled();
+    fireEvent.click(form.add);
+    expect(within(form.panel).getByRole('listitem')).toHaveTextContent(expected);
+    expect(form.label).toHaveValue('');
+    expect(form.minutes).toHaveValue(null);
+    expect(form.seconds).toHaveValue(null);
+  });
+
+  it.each([
+    ['-1', '20'],
+    ['1.5', '0'],
+    ['1', '60'],
+    ['1', '2.5'],
+    ['1', '-1'],
+    ['1e308', '0'],
+    ['1e306', '0'],
+    ['', ''],
+  ])('rejects invalid or empty totals %s:%s without erasing the draft', (minutes, seconds) => {
+    const form = timerForm();
+    fireEvent.change(form.label, { target: { value: 'Keep draft' } });
+    fireEvent.input(form.minutes, { target: { value: minutes } });
+    fireEvent.input(form.seconds, { target: { value: seconds } });
+    expect(form.add).toBeDisabled();
+    fireEvent.submit(form.add.closest('form')!);
+    expect(within(form.panel).queryByRole('listitem')).toBeNull();
+    expect(form.label).toHaveValue('Keep draft');
+    expect(form.minutes).toHaveValue(minutes === '' ? null : Number(minutes));
+    expect(form.seconds).toHaveValue(seconds === '' ? null : Number(seconds));
+    fireEvent.input(form.minutes, { target: { value: '2e1' } });
+    fireEvent.input(form.seconds, { target: { value: '0' } });
+    expect(form.add).toBeEnabled();
+    fireEvent.click(form.add);
+    expect(within(form.panel).getByRole('listitem')).toHaveTextContent('20:00');
+  });
+
+  it('distinguishes native badInput from a genuinely blank seconds draft', () => {
+    const form = timerForm();
+    fireEvent.input(form.minutes, { target: { value: '2' } });
+    expect(form.add).toBeEnabled();
+    const validity = vi.spyOn(form.seconds, 'validity', 'get').mockReturnValue({
+      ...form.seconds.validity,
+      badInput: true,
+      valid: false,
+    });
+    fireEvent.input(form.seconds, { target: { value: '' } });
+    expect(form.add).toBeDisabled();
+    fireEvent.submit(form.add.closest('form')!);
+    expect(within(form.panel).queryByRole('listitem')).toBeNull();
+    validity.mockRestore();
+    fireEvent.input(form.seconds, { target: { value: '0' } });
+    expect(form.add).toBeEnabled();
+    fireEvent.click(form.add);
+    expect(within(form.panel).getByRole('listitem')).toHaveTextContent('2:00');
+  });
+});
 
 describe('Recipe detail to Cook selection handoff (#1173)', () => {
   beforeEach(() => localStorage.clear());
