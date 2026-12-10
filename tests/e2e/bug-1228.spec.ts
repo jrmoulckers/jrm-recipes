@@ -110,7 +110,6 @@ test.use({
   viewport: { width: 363, height: 1029 },
   deviceScaleFactor: 1.25,
   locale: 'en-US',
-  serviceWorkers: 'block',
 });
 
 type Catalog = typeof en | typeof de | typeof ar;
