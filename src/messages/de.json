@@ -1911,6 +1911,7 @@
       },
       "servings": {
         "label": "Portionen zum Einkaufen",
+        "invalid": "Gib eine gültige Portionsmenge ein, die gerundet mindestens 1 ergibt, oder lass das Feld für den Standardwert leer.",
         "recipeMakes": "Dieses Rezept ergibt {count} {noun}. Wir passen die Mengen entsprechend an.",
         "noSize": "Dieses Rezept hat keine Portionsgröße, daher werden die Mengen unverändert hinzugefügt.",
         "scaledToFamily": "Auf deine Familie mit {count} Personen angepasst."

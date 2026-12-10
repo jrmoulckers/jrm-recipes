@@ -56,23 +56,25 @@ export function AddToShoppingList({
   );
   const [includeStaples, setIncludeStaples] = React.useState(false);
   const [pending, startTransition] = React.useTransition();
+  const servingsRef = React.useRef<HTMLInputElement>(null);
   const addRecipe = useShoppingStore((s) => s.addRecipe);
   const t = useTranslations('shopping.add');
   const friendlyError = useFriendlyError();
 
   const noun = recipe.servingsNoun ?? 'servings';
 
-  function desiredServings(): number | undefined {
+  function desiredServings(): number | null | undefined {
     const value = servings.trim();
     if (value === '') return undefined;
     const n = Number(value);
-    return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
+    const rounded = Math.round(n);
+    return Number.isFinite(n) && rounded > 0 ? rounded : null;
   }
 
+  const desired = desiredServings();
+  const invalidServings = desired === null;
   const scaledToHousehold =
-    household.size != null &&
-    desiredServings() === household.size &&
-    household.size !== recipe.servings;
+    household.size != null && desired === household.size && household.size !== recipe.servings;
 
   function added() {
     toast.success(t('toasts.added'), {
@@ -85,7 +87,10 @@ export function AddToShoppingList({
   }
 
   function onConfirm() {
-    const desired = desiredServings();
+    if (desired === null) {
+      servingsRef.current?.focus();
+      return;
+    }
 
     if (!dbEnabled) {
       addRecipe({
@@ -131,12 +136,20 @@ export function AddToShoppingList({
           <Label htmlFor="shop-servings">{t('servings.label')}</Label>
           <Input
             id="shop-servings"
+            ref={servingsRef}
             value={servings}
             onChange={(event) => setServings(event.target.value)}
             inputMode="numeric"
             placeholder={recipe.servings ? String(recipe.servings) : '4'}
             disabled={pending}
+            aria-invalid={invalidServings}
+            aria-describedby={invalidServings ? 'shop-servings-error' : undefined}
           />
+          {invalidServings && (
+            <p id="shop-servings-error" role="alert" className="text-xs text-destructive">
+              {t('servings.invalid')}
+            </p>
+          )}
           {recipe.servings ? (
             <p className="text-xs text-muted-foreground">
               {t('servings.recipeMakes', { count: recipe.servings, noun })}
