@@ -454,6 +454,8 @@ jobs:
       # and set in this job alone, so the second identity is unreachable
       # everywhere else, including every Vercel deployment (#783).
       E2E_IDENTITY_SELECTOR: '1'
+      # Discovery and execution share this job's owned temporary DB/server.
+      E2E_DISPOSABLE_DATABASE: '1'
 
     steps:
       - name: Checkout
