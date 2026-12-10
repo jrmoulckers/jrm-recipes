@@ -243,7 +243,10 @@ test('bug #1228: signed-out Discover difficulty follows the actual Profile Langu
     await expect(card.getByText('medium', { exact: true })).toHaveCount(0);
     await expect(card.getByText('recipeDetail.difficulty.medium', { exact: true })).toHaveCount(0);
     expect(await preservedContent(card)).toEqual(original);
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.locator('#__next-route-announcer__')).toHaveText(await page.title());
+    await expect(
+      page.getByRole('alert').and(page.locator(':not(#__next-route-announcer__)')),
+    ).toHaveCount(0);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
