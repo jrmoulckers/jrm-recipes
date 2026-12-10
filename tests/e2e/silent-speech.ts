@@ -80,10 +80,20 @@ async function restoreSpeech(page: Page) {
 }
 
 export async function withSilentSpeech(page: Page, body: () => Promise<void>) {
-  await installSilentSpeech(page);
   try {
+    await installSilentSpeech(page);
     await body();
-  } finally {
-    await restoreSpeech(page);
+  } catch (primary) {
+    try {
+      await restoreSpeech(page);
+    } catch (secondary) {
+      throw new AggregateError(
+        [primary, secondary],
+        `${String(primary)}\n\nSecondary cleanup failure: ${String(secondary)}`,
+        { cause: primary },
+      );
+    }
+    throw primary;
   }
+  await restoreSpeech(page);
 }
