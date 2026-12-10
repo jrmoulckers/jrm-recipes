@@ -26,6 +26,7 @@ test('German nutrient names stay localized in both recipe bases (#1196)', async 
   const slug = `bug-1196-${recipeId}`;
   const title = 'Family nutrition fixture';
   const ingredient = 'Family pantry ingredient';
+  const ingredientButton = page.getByRole('button', { name: `1 ${ingredient}`, exact: true });
 
   try {
     const [owner] = await sql<{ id: string; slug: string }[]>`
@@ -56,7 +57,7 @@ test('German nutrient names stay localized in both recipe bases (#1196)', async 
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('lang', 'de');
     await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
-    await expect(page.getByText(ingredient, { exact: true })).toBeVisible();
+    await expect(ingredientButton).toBeVisible();
     const panel = page.getByRole('region', { name: 'Nährwertangaben', exact: true });
     await expect(panel).toBeVisible();
     const labels = [
@@ -114,7 +115,7 @@ test('German nutrient names stay localized in both recipe bases (#1196)', async 
       '81g',
     ]);
     await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
-    await expect(page.getByText(ingredient, { exact: true })).toBeVisible();
+    await expect(ingredientButton).toBeVisible();
     await test.info().attach('bug-1196-german-whole-recipe', {
       body: await panel.screenshot(),
       contentType: 'image/png',
