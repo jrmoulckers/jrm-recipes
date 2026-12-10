@@ -714,7 +714,8 @@
     "validation": {
       "titleToast": "Your recipe needs a title.",
       "groupToast": "Pick a group, or change the recipe's visibility.",
-      "quantity": "Enter a valid number or fraction, or leave the quantity blank."
+      "quantity": "Enter a valid number or fraction, or leave the quantity blank.",
+      "servings": "Enter a whole number from 1 to 1000, or leave servings blank."
     },
     "nav": {
       "aria": "Recipe sections",
