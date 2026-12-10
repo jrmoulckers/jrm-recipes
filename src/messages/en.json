@@ -967,6 +967,7 @@
       "linkEnabled": "Share link enabled",
       "linkCopied": "Recipe link copied",
       "copyError": "Couldn't copy the link",
+      "shareError": "Couldn't share the recipe. Open Share and choose Copy link to share it another way.",
       "personalizedCopied": "Personalized link copied. Ready to give as a gift"
     },
     "personalize": {
