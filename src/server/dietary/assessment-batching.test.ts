@@ -156,12 +156,12 @@ describe('loadDietaryAssessmentReadBatch', () => {
     await expect(listPublicDietaryAssessments('vanished')).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
-    await expect(
-      listDietaryAssessmentsForViewer('vanished', 'viewer_1'),
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    await expect(
-      listRecipeDietaryAssessmentViews('vanished', 'viewer_1'),
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(listDietaryAssessmentsForViewer('vanished', 'viewer_1')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(listRecipeDietaryAssessmentViews('vanished', 'viewer_1')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
     await expect(
       listAuthorizedRecipeDietaryAssessmentViews('vanished', 'live_token'),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
