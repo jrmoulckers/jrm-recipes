@@ -1450,14 +1450,10 @@ export function RecipeEditor({
   // Derived straight from working state. No new sources of truth.
   const filledIngredientCount = ingredients.filter((row) => row.item.trim() !== '').length;
   const filledStepCount = steps.filter((row) => row.instruction.trim() !== '').length;
-  const parseMinutes = (value: string): number => {
-    const n = Number.parseInt(value, 10);
-    return Number.isFinite(n) ? n : 0;
-  };
   const totalMinutes =
-    parseMinutes(form.prepMinutes) +
-    parseMinutes(form.cookMinutes) +
-    parseMinutes(form.restMinutes);
+    (numOrUndef(form.prepMinutes) ?? 0) +
+    (numOrUndef(form.cookMinutes) ?? 0) +
+    (numOrUndef(form.restMinutes) ?? 0);
   const trimmedServings = form.servings.trim();
   const trimmedServingsNoun = form.servingsNoun.trim();
   const summaryVitals: { key: string; icon: LucideIcon; text: string }[] = [];
