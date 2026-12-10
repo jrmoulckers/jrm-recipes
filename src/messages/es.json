@@ -1911,6 +1911,7 @@
       },
       "servings": {
         "label": "Porciones para comprar",
+        "invalid": "Introduce una cantidad válida de porciones que se redondee al menos a 1, o deja el campo vacío para usar el valor predeterminado.",
         "recipeMakes": "Esta receta rinde {count} {noun}. Ajustaremos las cantidades para que coincidan.",
         "noSize": "Esta receta no tiene tamaño de porción, así que las cantidades se agregan tal cual.",
         "scaledToFamily": "Ajustado para tu familia de {count}."
