@@ -12,7 +12,7 @@ import { Button, buttonVariants } from '~/components/ui/button';
  *
  * The English strings below are the fallback of last resort. Callers that do
  * have i18n context (the route-level `error.tsx` boundaries) can and should pass
- * localized `title` / `description` props instead.
+ * localized title, description, and recovery/reference labels instead.
  */
 
 /**
@@ -26,6 +26,9 @@ import { Button, buttonVariants } from '~/components/ui/button';
 export function ErrorState({
   title = 'Something went wrong',
   description = "A hiccup in the kitchen. We couldn't finish loading this page. You can try again, or head back home.",
+  retryLabel = 'Try again',
+  homeLabel = 'Go home',
+  referenceLabel = 'Reference:',
   digest,
   onReset,
   className,
@@ -33,6 +36,9 @@ export function ErrorState({
 }: {
   title?: string;
   description?: string;
+  retryLabel?: string;
+  homeLabel?: string;
+  referenceLabel?: string;
   /** Opaque Next.js error digest, safe to surface for support/debugging. */
   digest?: string;
   /** When provided, renders a "Try again" button wired to this callback. */
@@ -72,7 +78,7 @@ export function ErrorState({
         <div className="flex flex-wrap items-center justify-center gap-3">
           {onReset && (
             <Button onClick={onReset} size="lg">
-              <RotateCcw /> Try again
+              <RotateCcw /> {retryLabel}
             </Button>
           )}
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- deliberate hard navigation: this renders in error boundaries (incl. global-error, where the router context may be gone), so a full reload to a clean home state is safer than client-side routing. */}
@@ -85,13 +91,16 @@ export function ErrorState({
               }),
             )}
           >
-            <Home /> Go home
+            <Home /> {homeLabel}
           </a>
         </div>
 
         {digest && (
           <p className="text-xs text-muted-foreground">
-            Reference: <code className="font-mono">{digest}</code>
+            {referenceLabel}{' '}
+            <code dir="ltr" className="font-mono">
+              <bdi>{digest}</bdi>
+            </code>
           </p>
         )}
       </div>

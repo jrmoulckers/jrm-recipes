@@ -1617,6 +1617,15 @@
     }
   },
   "errors": {
+    "route": {
+      "title": "Algo salió mal",
+      "pageDescription": "Un pequeño contratiempo en la cocina. No pudimos terminar de cargar esta página. Puedes intentarlo de nuevo o volver al inicio.",
+      "sectionDescription": "Un pequeño contratiempo en la cocina. No pudimos terminar de cargar esta sección. Puedes intentarlo de nuevo o volver al inicio.",
+      "viewDescription": "Un pequeño contratiempo en la cocina. No pudimos terminar de cargar esta vista. Puedes intentarlo de nuevo o volver al inicio.",
+      "retry": "Intentar de nuevo",
+      "home": "Volver al inicio",
+      "reference": "Referencia:"
+    },
     "default": "No se pudo completar. Inténtalo de nuevo.",
     "NOT_AUTHENTICATED": "Inicia sesión para hacer eso.",
     "UNAUTHENTICATED": "Inicia sesión para hacer eso.",
