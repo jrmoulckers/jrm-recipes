@@ -347,6 +347,10 @@ function amountOrUndef(s: string): number | undefined {
   return parseAmount(s) ?? undefined;
 }
 
+function isInvalidIngredientAmount(value: string): boolean {
+  return value.trim() !== '' && parseAmount(value) === null;
+}
+
 const selectClass =
   'h-11 w-full rounded-lg border border-input bg-background px-3 text-base ring-offset-background focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:text-sm';
 
@@ -1272,7 +1276,25 @@ export function RecipeEditor({
     );
   }
 
-  function buildPayload(): RecipeInput {
+  const invalidQuantityRow = ingredients.find(
+    (row) => isInvalidIngredientAmount(row.quantity) || isInvalidIngredientAmount(row.quantityMax),
+  );
+  const invalidQuantityId = invalidQuantityRow
+    ? `recipe-ingredient-${invalidQuantityRow.key}-${
+        isInvalidIngredientAmount(invalidQuantityRow.quantity) ? 'quantity' : 'quantityMax'
+      }`
+    : undefined;
+
+  function reportInvalidIngredientAmount() {
+    setPreviewMode(false);
+    toast.error(t('validation.quantity'));
+    requestAnimationFrame(() => {
+      if (invalidQuantityId) document.getElementById(invalidQuantityId)?.focus();
+    });
+  }
+
+  function buildPayload(): RecipeInput | null {
+    if (invalidQuantityId) return null;
     return {
       title: form.title.trim(),
       description: form.description.trim() || undefined,
@@ -1359,8 +1381,10 @@ export function RecipeEditor({
   // Keep the payload builder fresh for the action closure without recreating
   // the action each render. BuildPayload closes over the latest form /
   // ingredient / step state on every render.
-  const buildPayloadRef = React.useRef(buildPayload);
-  buildPayloadRef.current = buildPayload;
+  const buildPayloadRef = React.useRef({ buildPayload, reportInvalidIngredientAmount });
+  buildPayloadRef.current = { buildPayload, reportInvalidIngredientAmount };
+  const previewRecipe = previewMode ? buildPayload() : null;
+  const showingPreview = previewRecipe !== null;
 
   // #197: submit through useActionState + <form action>. Pending comes from the
   // hook and the server's Zod field errors flow back as the returned state, so
@@ -1370,7 +1394,11 @@ export function RecipeEditor({
       _prev: Record<string, string[]>,
       _formData: FormData,
     ): Promise<Record<string, string[]>> => {
-      const payload = buildPayloadRef.current();
+      const payload = buildPayloadRef.current.buildPayload();
+      if (!payload) {
+        buildPayloadRef.current.reportInvalidIngredientAmount();
+        return NO_ERRORS;
+      }
       if (!payload.title) {
         toast.error(pickKidCopy(kidSafe, 'validation.title', t('validation.titleToast')));
         return { title: ['Give your recipe a title'] };
@@ -1570,8 +1598,14 @@ export function RecipeEditor({
         </h1>
         <ToggleGroup
           aria-label={t('viewAria')}
-          value={previewMode ? 'preview' : 'edit'}
-          onValueChange={(value) => setPreviewMode(value === 'preview')}
+          value={showingPreview ? 'preview' : 'edit'}
+          onValueChange={(value) => {
+            if (value === 'preview' && invalidQuantityId) {
+              reportInvalidIngredientAmount();
+              return;
+            }
+            setPreviewMode(value === 'preview');
+          }}
         >
           <ToggleGroupItem value="edit">
             <Pencil className="size-4" /> {t('edit')}
@@ -1582,7 +1616,7 @@ export function RecipeEditor({
         </ToggleGroup>
       </div>
 
-      {!previewMode && draft.availableDraft ? (
+      {!showingPreview && draft.availableDraft ? (
         <div
           role="region"
           aria-label={t('draft.aria')}
@@ -1612,7 +1646,7 @@ export function RecipeEditor({
         </div>
       ) : null}
 
-      {!previewMode && errorKeys.length > 0 && (
+      {!showingPreview && errorKeys.length > 0 && (
         <div
           ref={errorSummaryRef}
           tabIndex={-1}
@@ -1665,15 +1699,15 @@ export function RecipeEditor({
         </div>
       )}
 
-      {!previewMode && (
+      {!showingPreview && (
         <EditorSectionNav sections={editorSections} topOffset={appHeaderH} onJump={jumpToSection} />
       )}
 
-      {previewMode && (
-        <RecipePreview recipe={buildPayload()} mode={mode} fallbackKey={recipeId ?? 'new-recipe'} />
+      {previewRecipe && (
+        <RecipePreview recipe={previewRecipe} mode={mode} fallbackKey={recipeId ?? 'new-recipe'} />
       )}
 
-      {!previewMode && (
+      {!showingPreview && (
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
           {/* Main column */}
           <div className="flex flex-col gap-8">
@@ -1766,11 +1800,28 @@ export function RecipeEditor({
                             </RowField>
                             <RowField label={t('quantity')}>
                               <Input
+                                id={`recipe-ingredient-${row.key}-quantity`}
+                                aria-label={t('quantity')}
+                                aria-invalid={isInvalidIngredientAmount(row.quantity) || undefined}
+                                aria-describedby={
+                                  isInvalidIngredientAmount(row.quantity)
+                                    ? `recipe-ingredient-${row.key}-quantity-error`
+                                    : undefined
+                                }
                                 value={row.quantity}
                                 onChange={(e) => changeIngredientQuantity(row, e.target.value)}
                                 placeholder={t('placeholders.quantity')}
                                 inputMode="decimal"
                               />
+                              {isInvalidIngredientAmount(row.quantity) && (
+                                <span
+                                  id={`recipe-ingredient-${row.key}-quantity-error`}
+                                  role="alert"
+                                  className="text-xs text-destructive"
+                                >
+                                  {t('validation.quantity')}
+                                </span>
+                              )}
                             </RowField>
                             <RowField label={t('unit')}>
                               <Input
@@ -1864,6 +1915,16 @@ export function RecipeEditor({
                           <div className="grid gap-x-3 gap-y-2 border-t border-border/70 pt-3 sm:grid-cols-2">
                             <RowField label={t('maxQuantity')}>
                               <Input
+                                id={`recipe-ingredient-${row.key}-quantityMax`}
+                                aria-label={t('maxQuantity')}
+                                aria-invalid={
+                                  isInvalidIngredientAmount(row.quantityMax) || undefined
+                                }
+                                aria-describedby={
+                                  isInvalidIngredientAmount(row.quantityMax)
+                                    ? `recipe-ingredient-${row.key}-quantityMax-error`
+                                    : undefined
+                                }
                                 value={row.quantityMax}
                                 onChange={(e) =>
                                   setIngredients((l) =>
@@ -1875,6 +1936,15 @@ export function RecipeEditor({
                                 placeholder={t('placeholders.quantityMax')}
                                 inputMode="decimal"
                               />
+                              {isInvalidIngredientAmount(row.quantityMax) && (
+                                <span
+                                  id={`recipe-ingredient-${row.key}-quantityMax-error`}
+                                  role="alert"
+                                  className="text-xs text-destructive"
+                                >
+                                  {t('validation.quantity')}
+                                </span>
+                              )}
                             </RowField>
                             <RowField label={t('prep')}>
                               <Input

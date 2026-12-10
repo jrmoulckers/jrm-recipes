@@ -39,6 +39,10 @@ function toSelection(value: string): CompareSelection {
  * the version list.
  */
 export function VersionCompare({ recipeId, versions }: VersionCompareProps) {
+  return <VersionCompareSession key={recipeId} recipeId={recipeId} versions={versions} />;
+}
+
+function VersionCompareSession({ recipeId, versions }: VersionCompareProps) {
   const t = useTranslations('versionCompare');
   const td = useTranslations('recipeDetail');
   // Need at least one saved version to have anything to compare against.
@@ -59,16 +63,33 @@ export function VersionCompare({ recipeId, versions }: VersionCompareProps) {
   const [to, setTo] = React.useState<string>(CURRENT);
   const [diff, setDiff] = React.useState<RecipeDiff | null>(null);
   const [pending, startTransition] = React.useTransition();
+  const requestGeneration = React.useRef(0);
+
+  React.useEffect(
+    () => () => {
+      requestGeneration.current += 1;
+    },
+    [],
+  );
 
   if (versions.length === 0) return null;
 
+  function invalidateComparison() {
+    // A selection changed away and back still invalidates the earlier request.
+    requestGeneration.current += 1;
+    setDiff(null);
+  }
+
   function onCompare() {
+    const generation = ++requestGeneration.current;
+    setDiff(null);
     startTransition(async () => {
       const result = await compareRecipeVersionsAction(
         recipeId,
         toSelection(from),
         toSelection(to),
       );
+      if (generation !== requestGeneration.current) return;
       if (result.ok) {
         setDiff(result.diff);
         return;
@@ -95,7 +116,13 @@ export function VersionCompare({ recipeId, versions }: VersionCompareProps) {
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-sm">
           <span className="font-medium text-muted-foreground">{t('from')}</span>
-          <Select value={from} onValueChange={setFrom}>
+          <Select
+            value={from}
+            onValueChange={(value) => {
+              invalidateComparison();
+              setFrom(value);
+            }}
+          >
             <SelectTrigger className="w-52" aria-label={t('fromAria')}>
               <SelectValue />
             </SelectTrigger>
@@ -113,7 +140,13 @@ export function VersionCompare({ recipeId, versions }: VersionCompareProps) {
 
         <label className="flex flex-col gap-1 text-sm">
           <span className="font-medium text-muted-foreground">{t('to')}</span>
-          <Select value={to} onValueChange={setTo}>
+          <Select
+            value={to}
+            onValueChange={(value) => {
+              invalidateComparison();
+              setTo(value);
+            }}
+          >
             <SelectTrigger className="w-52" aria-label={t('toAria')}>
               <SelectValue />
             </SelectTrigger>

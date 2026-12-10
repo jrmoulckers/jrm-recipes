@@ -91,6 +91,7 @@ export function NutritionPanel({
   unresolved?: readonly UnresolvedLine[];
 }) {
   const t = useTranslations('nutritionPanel');
+  const nutrientName = useTranslations('recipeEditor.nutrition');
   const [basis, setBasis] = React.useState<Basis>('serving');
   const activeMemberId = useActiveMemberStore((s) => s.activeMemberId);
   const setActiveMemberId = useActiveMemberStore((s) => s.setActiveMemberId);
@@ -215,7 +216,7 @@ export function NutritionPanel({
                   <Badge variant={style.variant}>
                     {t('flag', {
                       level: t(`level.${flag.level}`),
-                      nutrient: flag.label.toLowerCase(),
+                      nutrient: nutrientName(flag.key),
                       percent: flag.percentDV,
                     })}
                   </Badge>
@@ -242,7 +243,7 @@ export function NutritionPanel({
                 row.key === 'calories' ? 'text-foreground' : 'text-muted-foreground',
               )}
             >
-              {row.label}
+              {nutrientName(row.key)}
             </dt>
             <dd className="text-sm tabular-nums">
               {formatNutrient(row.value, row.decimals)}

@@ -707,7 +707,8 @@
     },
     "validation": {
       "titleToast": "Your recipe needs a title.",
-      "groupToast": "Pick a group, or change the recipe's visibility."
+      "groupToast": "Pick a group, or change the recipe's visibility.",
+      "quantity": "Enter a valid number or fraction, or leave the quantity blank."
     },
     "nav": {
       "aria": "Recipe sections",

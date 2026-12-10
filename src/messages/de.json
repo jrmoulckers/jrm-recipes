@@ -707,7 +707,8 @@
     },
     "validation": {
       "titleToast": "Dein Rezept braucht einen Titel.",
-      "groupToast": "Wähle eine Gruppe aus oder ändere die Sichtbarkeit des Rezepts."
+      "groupToast": "Wähle eine Gruppe aus oder ändere die Sichtbarkeit des Rezepts.",
+      "quantity": "Gib eine gültige Zahl oder einen Bruch ein oder lass die Menge leer."
     },
     "nav": {
       "aria": "Rezeptabschnitte",
