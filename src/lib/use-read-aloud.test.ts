@@ -8,6 +8,7 @@ class FakeUtterance {
   rate = 1;
   pitch = 1;
   onend: (() => void) | null = null;
+  onerror: ((event: Pick<SpeechSynthesisErrorEvent, 'error'>) => void) | null = null;
   constructor(text: string) {
     this.text = text;
   }
@@ -42,6 +43,27 @@ describe('useReadAloud (#387)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
+
+  it.each(['playing', 'paused'] as const)(
+    'settles a terminal speech failure while %s and permits a fresh start (#1186)',
+    (status) => {
+      const { result } = renderHook(() => useReadAloud(STEPS));
+      act(() => result.current.play());
+      act(() => lastUtterance().onend?.());
+      expect(result.current.index).toBe(1);
+      if (status === 'paused') act(() => result.current.pause());
+      expect(result.current.status).toBe(status);
+      const failed = lastUtterance();
+      act(() => failed.onerror?.({ error: 'synthesis-failed' }));
+      expect(result.current.status).toBe('idle');
+      expect(result.current.index).toBe(-1);
+      const spokenBeforeRetry = speakSpy.mock.calls.length;
+      act(() => result.current.play());
+      expect(result.current.index).toBe(0);
+      expect(result.current.status).toBe('playing');
+      expect(speakSpy).toHaveBeenCalledTimes(spokenBeforeRetry + 1);
+    },
+  );
 
   it('reports supported and starts idle', () => {
     const { result } = renderHook(() => useReadAloud(STEPS));
