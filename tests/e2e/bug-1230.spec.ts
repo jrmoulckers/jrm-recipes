@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createTranslator } from 'next-intl';
 
+import { brand } from '../../src/config/brand';
 import { LOCALE_ENDONYMS, SUPPORTED_LOCALES, localeDirection } from '../../src/config/i18n';
 import ar from '../../src/messages/ar.json' with { type: 'json' };
 import de from '../../src/messages/de.json' with { type: 'json' };
@@ -37,6 +38,8 @@ for (const locale of SUPPORTED_LOCALES) {
   test(`bug #1230: actual language and dietary controls agree in ${locale}`, async ({ page }) => {
     const catalog = catalogs[locale];
     const t = createTranslator({ locale, messages: catalog, namespace: 'recipeSearch' });
+    const pageTitle = `${catalog.metadata.library.title} · ${brand.name}`;
+    const pageHeading = catalog.recipe.library.title;
     await page.goto('/recipes');
     await page.locator('a[href="/profile"]:visible').first().click();
     await expect(page).toHaveURL(/\/profile$/);
@@ -70,8 +73,17 @@ for (const locale of SUPPORTED_LOCALES) {
       });
       await expect(chip).toBeVisible();
       await expect(page.getByRole('status').filter({ hasText: value })).toBeVisible();
-      // Next.js announces route titles through its own alert, not an application error.
-      await expect(page.locator('#__next-route-announcer__')).toHaveText(await page.title());
+      await expect(page).toHaveTitle(pageTitle);
+      await expect(
+        page.getByRole('heading', { level: 1, name: pageHeading, exact: true }),
+      ).toBeVisible();
+      // Next.js falls back to h1 when metadata is still streaming at navigation time.
+      await expect
+        .poll(async () => {
+          const announcement = await page.locator('#__next-route-announcer__').textContent();
+          return announcement === pageTitle || announcement === pageHeading;
+        })
+        .toBe(true);
       await expect(
         page.getByRole('alert').and(page.locator(':not(#__next-route-announcer__)')),
       ).toHaveCount(0);
