@@ -161,7 +161,9 @@ describe.each([
       </IntlWrapper>,
     );
 
-    expect(screen.getByText(messages.recipeDetail.difficulty.medium, { exact: true })).toBeVisible();
+    expect(
+      screen.getByText(messages.recipeDetail.difficulty.medium, { exact: true }),
+    ).toBeVisible();
   });
 });
 

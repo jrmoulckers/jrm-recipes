@@ -158,7 +158,9 @@ async function changeLanguage(
     page.getByRole('heading', { name: current.profile.guest, exact: true }),
     'The original journey requires a signed-out local visitor, not the default signed-in auth bypass.',
   ).toBeVisible();
-  await page.getByRole('button', { name: current.profile.preferences.language, exact: true }).click();
+  await page
+    .getByRole('button', { name: current.profile.preferences.language, exact: true })
+    .click();
   await page.getByRole('menuitemradio', { name: endonym, exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', locale);
   await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
@@ -226,9 +228,15 @@ test('bug #1228: signed-out Discover difficulty follows the actual Profile Langu
     await changeLanguage(page, current, messages, endonym, locale);
     card = carbonaraCard(page, messages, carbonaraSlug);
     await expect(card).toHaveCount(1);
-    await expect(card.getByText(messages.classificationNames.dinner, { exact: true })).toBeVisible();
-    await expect(card.getByText(messages.classificationNames.italian, { exact: true })).toBeVisible();
-    await expect(card.locator('.mt-auto > span').nth(2)).toHaveText(messages.recipe.recipeCard.unrated);
+    await expect(
+      card.getByText(messages.classificationNames.dinner, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      card.getByText(messages.classificationNames.italian, { exact: true }),
+    ).toBeVisible();
+    await expect(card.locator('.mt-auto > span').nth(2)).toHaveText(
+      messages.recipe.recipeCard.unrated,
+    );
     await expect(card.locator('.mt-auto > span').last()).toHaveText(
       messages.recipeDetail.difficulty.medium,
     );
@@ -236,9 +244,9 @@ test('bug #1228: signed-out Discover difficulty follows the actual Profile Langu
     await expect(card.getByText('recipeDetail.difficulty.medium', { exact: true })).toHaveCount(0);
     expect(await preservedContent(card)).toEqual(original);
     await expect(page.getByRole('alert')).toHaveCount(0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-      true,
-    );
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
     expect(errors).toEqual([]);
     await card.scrollIntoViewIfNeeded();
     await testInfo.attach(`bug-1228-${locale}-card`, {
