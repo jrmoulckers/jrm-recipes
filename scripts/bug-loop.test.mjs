@@ -1,12 +1,12 @@
 // @vitest-environment node
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  copyFileSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -151,10 +151,16 @@ describe('reported-bug risk boundary', () => {
 });
 
 describe('test execution and production wiring', () => {
+  // These steps run in Ubuntu's Bash shell. Windows still exercises the Node
+  // helper's raw-output and failure-state coverage below without a shell.
+  const test = it.skipIf(process.platform === 'win32');
   const discoveryFixture = () => {
     const root = mkdtempSync(resolve('node_modules', '.discovery-policy-'));
     fixtures.push(root);
-    symlinkSync(resolve('scripts'), join(root, 'scripts'), 'dir');
+    mkdirSync(join(root, 'scripts'));
+    for (const name of ['check-e2e-skips.mjs', 'playwright-discovery.mjs']) {
+      copyFileSync(resolve('scripts', name), join(root, 'scripts', name));
+    }
     mkdirSync(join(root, 'ci-artifact'));
     writeFileSync(join(root, 'package.json'), '{"type":"module"}');
     writeFileSync(
@@ -204,7 +210,7 @@ describe('test execution and production wiring', () => {
     return { root, runStep };
   };
 
-  it('retains accepted real collection and raw diagnostics after the HTML reporter replaces its directory', () => {
+  test('retains accepted real collection and raw diagnostics after the HTML reporter replaces its directory', () => {
     const { root, runStep } = discoveryFixture();
     const collection = runStep('Collect full Playwright discovery');
     expect(collection.status, collection.stderr).toBe(0);
@@ -237,7 +243,7 @@ describe('test execution and production wiring', () => {
     expect(existsSync(join(report, 'stale.txt'))).toBe(false);
   }, 30000);
 
-  it('retains the named real collection failure without accepting its payload or stale inventory', () => {
+  test('retains the named real collection failure without accepting its payload or stale inventory', () => {
     const { root, runStep } = discoveryFixture();
     const stale = JSON.stringify({ suites: [{ specs: [{ title: 'stale inventory' }] }] });
     writeFileSync(join(root, 'ci-artifact', 'playwright-discovery.json'), stale);
