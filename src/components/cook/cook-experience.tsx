@@ -106,6 +106,7 @@ export function CookExperience({
   const firstStep = recipe.steps[0];
 
   const {
+    loaded,
     stepIndex,
     timers,
     activeTimers,
@@ -299,7 +300,10 @@ export function CookExperience({
 
   const stepHeadingRef = React.useRef<HTMLHeadingElement>(null);
   const hasNavigatedRef = React.useRef(false);
-  const [stepAnnouncement, setStepAnnouncement] = React.useState('');
+  const [stepAnnouncement, setStepAnnouncement] = React.useState<{
+    current: number;
+    total: number;
+  } | null>(null);
 
   // On step navigation (arrow keys, Prev/Next, or an overview jump) move focus
   // to the new step's heading and announce the new position politely. Without
@@ -308,14 +312,14 @@ export function CookExperience({
   // carries the instruction. The live region reinforces the position. Skips the
   // first mount (and any resumed-session restore) so focus isn't yanked on load.
   React.useEffect(() => {
-    if (totalSteps === 0) return;
+    if (!loaded || totalSteps === 0) return;
     if (!hasNavigatedRef.current) {
       hasNavigatedRef.current = true;
       return;
     }
     stepHeadingRef.current?.focus();
-    setStepAnnouncement(`Step ${stepIndex + 1} of ${totalSteps}`);
-  }, [stepIndex, totalSteps]);
+    setStepAnnouncement({ current: stepIndex + 1, total: totalSteps });
+  }, [loaded, stepIndex, totalSteps]);
 
   // Read-aloud (#436): speak the active step whenever it changes (or the moment
   // read-aloud is switched on). `speak` cancels any prior utterance, so rapid
@@ -443,7 +447,7 @@ export function CookExperience({
       )}
 
       <p className="sr-only" role="status" aria-live="polite">
-        {stepAnnouncement}
+        {stepAnnouncement && tCook('step.announcement', stepAnnouncement)}
       </p>
 
       <main className="mx-auto grid w-full max-w-7xl flex-1 gap-5 px-3 py-4 sm:px-5 sm:py-6 lg:grid-cols-[minmax(0,1fr)_22rem] short-landscape:grid-cols-[minmax(0,1fr)_16rem] short-landscape:gap-3 short-landscape:py-2">
