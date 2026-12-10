@@ -6,7 +6,7 @@ for (const label of ['Prep (min)', 'Cook (min)', 'Rest / Inactive Time']) {
   }) => {
     await page.setViewportSize({ width: 1194, height: 1030 });
     await page.goto('/recipes/new');
-    const summary = page.getByText('New recipe', { exact: true }).locator('..');
+    const summary = page.locator('span', { hasText: /^New recipe$/ }).locator('..');
     await expect(summary).toBeVisible();
     const input = page.getByLabel(label, { exact: true });
 
@@ -36,7 +36,7 @@ for (const label of ['Prep (min)', 'Cook (min)', 'Rest / Inactive Time']) {
 test('floating summary totals mixed duration fields without saving (#1191)', async ({ page }) => {
   await page.setViewportSize({ width: 1194, height: 1030 });
   await page.goto('/recipes/new');
-  const summary = page.getByText('New recipe', { exact: true }).locator('..');
+  const summary = page.locator('span', { hasText: /^New recipe$/ }).locator('..');
   await expect(summary).toBeVisible();
   const prep = page.getByLabel('Prep (min)', { exact: true });
   const cook = page.getByLabel('Cook (min)', { exact: true });
