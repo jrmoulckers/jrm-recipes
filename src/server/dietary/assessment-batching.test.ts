@@ -150,9 +150,9 @@ describe('loadDietaryAssessmentReadBatch', () => {
     dbMock.query.recipes.findMany.mockResolvedValue([]);
 
     await expect(attachCardDietaryData([{ id: 'vanished' }])).resolves.toEqual([]);
-    await expect(
-      loadDietaryAssessmentReadBatch(['vanished'], null),
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(loadDietaryAssessmentReadBatch(['vanished'], null)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
     await expect(listPublicDietaryAssessments('vanished')).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
