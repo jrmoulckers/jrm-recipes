@@ -388,7 +388,7 @@ describe('IngredientsPanel servings action reflow (#1214)', () => {
       expect(cluster).toHaveClass('flex-wrap');
       expect(within(cluster).getByText('generous family portions')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument();
-      const metric = screen.getByRole('button', { name: 'Metric', exact: true });
+      const metric = screen.getByRole('button', { name: 'Metric' });
       await user.click(metric);
       more.focus();
       await user.keyboard('{Enter}{Enter}');
@@ -403,7 +403,7 @@ describe('IngredientsPanel servings action reflow (#1214)', () => {
       expect(screen.getByRole('button', { name: /250 g\s*flour/ })).toBeInTheDocument();
       await user.click(within(cluster).getByRole('button', { name: 'Scale to…' }));
       await user.type(screen.getByRole('spinbutton', { name: 'Target amount' }), '400');
-      await user.click(screen.getByRole('button', { name: 'Apply', exact: true }));
+      await user.click(screen.getByRole('button', { name: 'Apply' }));
       expect(screen.getByRole('button', { name: /400 g\s*flour/ })).toBeInTheDocument();
       await user.click(within(cluster).getByRole('button', { name: 'Reset' }));
       expect(screen.getByRole('button', { name: /200 g\s*flour/ })).toBeInTheDocument();

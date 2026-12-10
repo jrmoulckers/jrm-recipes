@@ -47,8 +47,12 @@ async function expectUnitControlsContained(page: Page, metric: Locator) {
     }),
   );
   for (const box of boxes) {
-    expect.soft(box.left, `${box.label}: unit control left boundary`).toBeGreaterThanOrEqual(left - 1);
-    expect.soft(box.right, `${box.label}: unit control right boundary`).toBeLessThanOrEqual(right + 1);
+    expect
+      .soft(box.left, `${box.label}: unit control left boundary`)
+      .toBeGreaterThanOrEqual(left - 1);
+    expect
+      .soft(box.right, `${box.label}: unit control right boundary`)
+      .toBeLessThanOrEqual(right + 1);
     if (box.button) {
       expect.soft(box.width, `${box.label}: unit target width`).toBeGreaterThanOrEqual(44);
       expect.soft(box.height, `${box.label}: unit target height`).toBeGreaterThanOrEqual(44);
@@ -77,7 +81,9 @@ async function expectServingsContained(
   cluster = page.getByRole('button', { name: 'More servings' }).locator('..'),
 ) {
   await cluster.evaluate(async (element) => {
-    await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished));
+    await Promise.all(
+      element.getAnimations({ subtree: true }).map((animation) => animation.finished),
+    );
   });
   const { left, right } = await ingredientBounds(page);
   const boxes = await cluster.evaluate((element) =>
@@ -106,9 +112,7 @@ async function expectServingsContained(
       expect(box.height, `${box.label}: target height`).toBeGreaterThanOrEqual(44);
     }
     if (box.count) {
-      expect(box.width, 'The count and noun retain their readable minimum').toBeGreaterThanOrEqual(
-        96,
-      );
+      expect(box.width, 'The count and noun retain their readable minimum').toBeGreaterThanOrEqual(96);
       expect(box.scrollWidth, 'The count and noun fit without clipping').toBeLessThanOrEqual(
         box.clientWidth + 1,
       );
@@ -213,7 +217,9 @@ for (const [locale, catalog] of [
       const sitemap = await page.request.get('/sitemap.xml');
       expect(sitemap.ok(), 'The baking recipe must resolve through the public sitemap').toBe(true);
       const locs = [...(await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>/g)];
-      const recipe = locs.find((match) => new URL(match[1]!).pathname.endsWith('/rosemary-focaccia'));
+      const recipe = locs.find((match) =>
+        new URL(match[1]!).pathname.endsWith('/rosemary-focaccia'),
+      );
       if (!recipe) throw new Error('The public seeded rosemary-focaccia recipe is missing.');
       await page.goto(new URL(recipe[1]!).pathname);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Rosemary Focaccia');
