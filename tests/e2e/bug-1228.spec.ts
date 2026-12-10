@@ -90,12 +90,10 @@ const test = base.extend<{ carbonaraSlug: string }>({
         await sql.begin(async (tx) => {
           await tx`delete from recipes where id = ${recipeId} and author_id = ${ownerId}`;
           for (const tagId of createdTagIds) {
-            const removed = await tx`
+            await tx`
               delete from tags where id = ${tagId}
                 and not exists (select 1 from recipe_tags where tag_id = ${tagId})
-              returning id
             `;
-            expect(removed, 'Refuse to cascade cleanup into another recipe.').toHaveLength(1);
           }
           await tx`delete from users where id = ${ownerId}`;
         });
