@@ -177,17 +177,13 @@ describe.each(locales)(
       expect([...flags.querySelectorAll('li')].map((node) => node.textContent)).toEqual(
         expectedFlags,
       );
-      fireEvent.click(
-        screen.getByRole('button', { name: messages.nutritionPanel.wholeRecipe, exact: true }),
-      );
+      fireEvent.click(screen.getByRole('button', { name: messages.nutritionPanel.wholeRecipe }));
       expectRows(list, labels, wholeValues);
       expect(qualifier).toBeVisible();
       expect([...flags.querySelectorAll('li')].map((node) => node.textContent)).toEqual(
         expectedFlags,
       );
-      fireEvent.click(
-        screen.getByRole('button', { name: messages.nutritionPanel.perServing, exact: true }),
-      );
+      fireEvent.click(screen.getByRole('button', { name: messages.nutritionPanel.perServing }));
       expectRows(list, labels, servingValues);
       expect(nutrition).toEqual(original);
       expect(nutritionFlags(nutrition)).toEqual(originalFlags);
@@ -213,9 +209,7 @@ describe.each(locales)(
       expect(
         screen.queryByRole('list', { name: messages.nutritionPanel.flagsAria }),
       ).not.toBeInTheDocument();
-      fireEvent.click(
-        screen.getByRole('button', { name: messages.nutritionPanel.wholeRecipe, exact: true }),
-      );
+      fireEvent.click(screen.getByRole('button', { name: messages.nutritionPanel.wholeRecipe }));
       expectRows(
         container.querySelector('dl')!,
         [
