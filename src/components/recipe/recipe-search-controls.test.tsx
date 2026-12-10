@@ -205,12 +205,7 @@ describe('RecipeSearchControls filter purpose names (#1195)', () => {
         expect(screen.getByRole('searchbox', { name: t('searchLabel') })).toBeVisible();
         expect(screen.getByRole('searchbox', { name: t('ingredientAria') })).toBeVisible();
         expect(screen.getByRole('switch', { name: t('onlyMyRecipes') })).toBeVisible();
-        for (const label of [
-          t('field.meal'),
-          t('field.cuisine'),
-          t('field.tag'),
-          t('field.dietary'),
-        ]) {
+        for (const label of [t('field.meal'), t('field.cuisine'), t('field.tag'), t('field.dietary')]) {
           expect(screen.getByRole('button', { name: t('facetAriaEmpty', { label }) })).toBeVisible();
         }
       }

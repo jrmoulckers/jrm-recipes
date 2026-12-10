@@ -86,9 +86,8 @@ test('bug #1195: filter purpose names survive real selections from the 15-minute
   await expect(resultHeading).toHaveText(selectedHeading);
   await expect.poll(readResults).toEqual(selectedResults);
   for (const selection of selections) {
-    await expect(page.getByRole('combobox', { name: selection.name, exact: true })).toHaveText(
-      selection.option,
-    );
+    const selector = page.getByRole('combobox', { name: selection.name, exact: true });
+    await expect(selector).toHaveText(selection.option);
   }
   await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveText('Quickest');
 });
