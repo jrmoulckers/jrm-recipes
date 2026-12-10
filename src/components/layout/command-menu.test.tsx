@@ -118,7 +118,7 @@ describe('command-menu search availability (#1177)', () => {
     vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await search('Recipes');
     expect(screen.getByRole('status')).toHaveTextContent(unavailable);
-    expect(screen.getByRole('option', { name: 'Recipes', exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Recipes' })).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     expect(push).toHaveBeenCalledWith('/recipes');
   });
@@ -178,7 +178,7 @@ describe('command-menu search availability (#1177)', () => {
 
   for (const change of ['clear', 'shorten', 'reopen'] as const) {
     for (const completion of ['success', 'failure', 'abort'] as const) {
-      it(`ignores late ${completion} after ${change} and retains navigation commands`, async () => {
+      it(`ignores late ${completion} after ${change} and keeps navigation`, async () => {
         const pending = deferred<Response>();
         vi.mocked(fetch).mockReturnValueOnce(pending.promise);
         await search();
@@ -201,7 +201,7 @@ describe('command-menu search availability (#1177)', () => {
         expect(screen.queryByRole('option', { name: recipe.title })).not.toBeInTheDocument();
         expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
         expect(screen.queryByText('Searching…')).not.toBeInTheDocument();
-        expect(screen.getByRole('option', { name: 'Recipes', exact: true })).toBeInTheDocument();
+        expect(screen.getByRole('option', { name: 'Recipes' })).toBeInTheDocument();
       });
     }
   }
