@@ -88,7 +88,7 @@ for (const locale of SUPPORTED_LOCALES) {
       await expect(chips).toHaveCount(0);
     }
 
-    await page.getByRole('textbox', { name: t('searchLabel'), exact: true }).fill('soup');
+    await page.getByRole('searchbox', { name: t('searchLabel'), exact: true }).fill('soup');
     await expect(page).toHaveURL((url) => url.searchParams.get('q') === 'soup');
     const diets = ['vegetarian', 'dairy-free', 'vegan'] as const;
     for (const [index, diet] of diets.entries()) {
