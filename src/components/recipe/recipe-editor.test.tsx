@@ -1,4 +1,11 @@
-import { cleanup, render as rtlRender, screen, waitFor } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render as rtlRender,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -69,6 +76,77 @@ describe('RecipeEditor view toggle', () => {
 
       expect(edit).toHaveAttribute('data-state', 'off');
       expect(preview).toHaveAttribute('data-state', 'on');
+    },
+    EDITOR_TEST_TIMEOUT_MS,
+  );
+});
+
+describe('RecipeEditor floating duration summary (#1191)', () => {
+  function summary() {
+    const container = screen.getByText('New recipe', {
+      exact: true,
+      selector: 'span',
+    }).parentElement;
+    if (!container) throw new Error('The floating recipe summary is missing.');
+    return within(container);
+  }
+
+  it.each(['Prep (min)', 'Cook (min)', 'Rest / Inactive Time'])(
+    'uses payload numeric interpretation for %s without accepting invalid prefixes',
+    (label) => {
+      render(<RecipeEditor mode="create" />);
+      const input = screen.getByLabelText(label, { exact: true });
+
+      for (const [value, expected] of [
+        ['1e2', '1 hr 40 min'],
+        ['100', '1 hr 40 min'],
+        ['15', '15 min'],
+        [' 15 ', '15 min'],
+        ['', null],
+        ['0', null],
+        ['   ', null],
+        ['12oops', null],
+        ['1e', null],
+        ['Infinity', null],
+      ] as const) {
+        fireEvent.change(input, { target: { value } });
+        if (expected === null) {
+          expect(summary().queryByText(/\b(?:hr|min)\b/)).not.toBeInTheDocument();
+        } else {
+          expect(summary().getByText(expected, { exact: true })).toBeVisible();
+        }
+      }
+    },
+    EDITOR_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'totals prep, cook and rest with the same numeric interpretation',
+    () => {
+      render(<RecipeEditor mode="create" />);
+      fireEvent.change(screen.getByLabelText('Prep (min)', { exact: true }), {
+        target: { value: '1e2' },
+      });
+      fireEvent.change(screen.getByLabelText('Cook (min)', { exact: true }), {
+        target: { value: '20' },
+      });
+      fireEvent.change(screen.getByLabelText('Rest / Inactive Time', { exact: true }), {
+        target: { value: '5' },
+      });
+      expect(summary().getByText('2 hr 5 min', { exact: true })).toBeVisible();
+
+      fireEvent.change(screen.getByLabelText('Prep (min)', { exact: true }), {
+        target: { value: '100' },
+      });
+      expect(summary().getByText('2 hr 5 min', { exact: true })).toBeVisible();
+      fireEvent.change(screen.getByLabelText('Cook (min)', { exact: true }), {
+        target: { value: '2e1' },
+      });
+      expect(summary().getByText('2 hr 5 min', { exact: true })).toBeVisible();
+      fireEvent.change(screen.getByLabelText('Cook (min)', { exact: true }), {
+        target: { value: '20oops' },
+      });
+      expect(summary().getByText('1 hr 45 min', { exact: true })).toBeVisible();
     },
     EDITOR_TEST_TIMEOUT_MS,
   );

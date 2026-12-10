@@ -42,6 +42,10 @@ for (const [locale, catalog] of Object.entries({ en, es, de, ar })) {
     });
     await expect(weeknight).toHaveAttribute('aria-pressed', 'true');
     await expect(sort).toHaveText(messages.sortOptions.quickest);
+    await sort.evaluate((element) =>
+      element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' }),
+    );
+    await expect(sort).toBeInViewport({ ratio: 1 });
     await sort.click();
     await page
       .getByRole('option', { name: messages.sortOptions['top-rated'], exact: true })
@@ -92,6 +96,10 @@ for (const [locale, catalog] of Object.entries({ en, es, de, ar })) {
     await expect(page).toHaveURL((url) => url.searchParams.get('tag') === 'kid-friendly');
     await expect(kidFriendly).toHaveAttribute('aria-pressed', 'true');
     for (const value of recipeSortValues) {
+      await sort.evaluate((element) =>
+        element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' }),
+      );
+      await expect(sort).toBeInViewport({ ratio: 1 });
       await sort.click();
       await expect(page.getByRole('option')).toHaveCount(recipeSortValues.length);
       for (const option of recipeSortValues) {

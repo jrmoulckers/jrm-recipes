@@ -489,7 +489,11 @@
       "unavailable": "Die Speichernutzung ist auf diesem Gerät nicht verfügbar, aber du kannst zwischengespeicherte Rezepte und Fotos unten trotzdem löschen.",
       "clear": "Zwischengespeicherte Rezepte & Bilder löschen",
       "clearing": "Wird gelöscht…",
-      "cleared": "Offline-Cache gelöscht. Rezepte werden beim Stöbern neu aufgebaut."
+      "cleared": "Offline-Cache gelöscht. Rezepte werden beim Stöbern neu aufgebaut.",
+      "clearFailed": "Der Offline-Cache konnte nicht gelöscht werden. Versuche es erneut.",
+      "clearPartial": "Einige zwischengespeicherte Rezepte oder Bilder konnten nicht gelöscht werden. Versuche erneut, den Rest zu löschen.",
+      "clearUnavailable": "Dieser Browser kann gerade nicht auf Offline-Caches zugreifen. Versuche es erneut.",
+      "retryClear": "Zwischengespeicherte Rezepte & Bilder erneut löschen"
     },
     "manifest": {
       "screenshotWide": "Durchstöbere das Kochbuch deiner Familie",

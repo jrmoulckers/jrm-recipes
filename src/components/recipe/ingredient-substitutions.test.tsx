@@ -36,6 +36,127 @@ async function openSubstitutions(item: string) {
   return user;
 }
 
+describe('IngredientSubstitutions dialog names (#1193)', () => {
+  it.each([false, true])('associates the visible title for flagged=%s', async (flagged) => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <IngredientSubstitutions
+        item="egg"
+        flagged={flagged}
+        presetTags={flagged ? ['egg-free'] : undefined}
+      />,
+    );
+    const trigger = screen.getByRole('button', {
+      name: flagged
+        ? 'Safe swaps for egg. Conflicts with the selected dietary needs'
+        : 'Substitutions for egg',
+    });
+
+    await user.click(trigger);
+    const dialog = await screen.findByRole('dialog', { name: 'Out of egg?' });
+    const title = within(dialog).getByText('Out of egg?', { exact: true });
+    expect(title).toBeVisible();
+    expect(title.id).not.toBe('');
+    expect(dialog).toHaveAttribute('aria-labelledby', title.id);
+    expect(document.getElementById(title.id)).toBe(title);
+    expect(dialog).not.toHaveAttribute('aria-modal', 'true');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('keeps independent, stable title IDs for different and repeated ingredients', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <>
+        <IngredientSubstitutions item="egg" />
+        <IngredientSubstitutions item="parmesan" />
+        <IngredientSubstitutions item="egg" />
+      </>,
+    );
+    const triggers = [
+      screen.getAllByRole('button', { name: 'Substitutions for egg' })[0]!,
+      screen.getByRole('button', { name: 'Substitutions for parmesan' }),
+      screen.getAllByRole('button', { name: 'Substitutions for egg' })[1]!,
+    ];
+    const titleIds: string[] = [];
+
+    for (const [index, trigger] of triggers.entries()) {
+      await user.click(trigger);
+      const name = index === 1 ? 'Out of parmesan?' : 'Out of egg?';
+      const dialog = await screen.findByRole('dialog', { name });
+      const title = within(dialog).getByText(name, { exact: true });
+      expect(title).toBeVisible();
+      expect(title.id).not.toBe('');
+      expect(dialog).toHaveAttribute('aria-labelledby', title.id);
+      expect(document.getElementById(title.id)).toBe(title);
+      const elements = [...document.querySelectorAll('[id]')];
+      expect(elements.filter(({ id }) => id === title.id)).toHaveLength(1);
+      titleIds.push(title.id);
+      await user.keyboard('{Escape}');
+    }
+
+    expect(new Set(titleIds).size).toBe(3);
+    await user.click(triggers[0]!);
+    expect(await screen.findByRole('dialog', { name: 'Out of egg?' })).toHaveAttribute(
+      'aria-labelledby',
+      titleIds[0],
+    );
+  });
+
+  it('keeps coexisting ordinary and flagged title references independent and stable', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <>
+        <IngredientSubstitutions item="egg" />
+        <IngredientSubstitutions item="parmesan" />
+        <IngredientSubstitutions item="egg" flagged presetTags={['egg-free']} />
+      </>,
+    );
+    const triggers = [
+      screen.getByRole('button', { name: 'Substitutions for egg' }),
+      screen.getByRole('button', { name: 'Substitutions for parmesan' }),
+      screen.getByRole('button', {
+        name: 'Safe swaps for egg. Conflicts with the selected dietary needs',
+      }),
+    ];
+
+    const titleIds: string[] = [];
+    for (const [index, trigger] of triggers.entries()) {
+      await user.click(trigger);
+      expect(await screen.findAllByRole('dialog')).toHaveLength(1);
+      const dialogId = trigger.getAttribute('aria-controls');
+      expect(dialogId).toBeTruthy();
+      const dialog = document.getElementById(dialogId!)!;
+      expect(dialog).toHaveAttribute('role', 'dialog');
+      const name = index === 1 ? 'Out of parmesan?' : 'Out of egg?';
+      expect(dialog).toHaveAccessibleName(name);
+      const title = within(dialog).getByText(name, { exact: true });
+      expect(title).toBeVisible();
+      expect(title.id).not.toBe('');
+      expect(dialog).toHaveAttribute('aria-labelledby', title.id);
+      expect(document.getElementById(title.id)).toBe(title);
+      const elements = [...document.querySelectorAll('[id]')];
+      expect(elements.filter(({ id }) => id === title.id)).toHaveLength(1);
+      expect(dialog).not.toHaveAttribute('aria-modal', 'true');
+      titleIds.push(title.id);
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus();
+    }
+    expect(new Set(titleIds).size).toBe(3);
+    await user.click(triggers[0]!);
+    expect(await screen.findByRole('dialog', { name: 'Out of egg?' })).toHaveAttribute(
+      'aria-labelledby',
+      titleIds[0],
+    );
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(triggers[0]).toHaveFocus();
+    expect(applyMock).not.toHaveBeenCalled();
+  });
+});
+
 describe('IngredientSubstitutions dietary filters', () => {
   it('offers all five dietary filters, including egg-free and vegetarian', async () => {
     await openSubstitutions('mayonnaise');
@@ -101,6 +222,13 @@ describe('IngredientSubstitutions localization', () => {
     );
 
     await user.click(screen.getByRole('button', { name: /sustituciones para/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: '¿Te quedaste sin mayonnaise?' });
+    const title = within(dialog).getByText('¿Te quedaste sin mayonnaise?', { exact: true });
+    expect(title).toBeVisible();
+    expect(title.id).not.toBe('');
+    expect(dialog).toHaveAttribute('aria-labelledby', title.id);
+    expect(document.getElementById(title.id)).toBe(title);
 
     const group = await screen.findByRole('group', {
       name: /filtrar sustituciones por necesidad dietética/i,

@@ -489,7 +489,11 @@
       "unavailable": "Storage usage isn't available on this device, but you can still clear cached recipes and photos below.",
       "clear": "Clear cached recipes & images",
       "clearing": "Clearing…",
-      "cleared": "Offline cache cleared. Recipes rebuild as you browse."
+      "cleared": "Offline cache cleared. Recipes rebuild as you browse.",
+      "clearFailed": "Couldn't clear the offline cache. Try again.",
+      "clearPartial": "Some cached recipes or images couldn't be cleared. Try again to clear the rest.",
+      "clearUnavailable": "This browser can't access offline caches right now. Try again.",
+      "retryClear": "Retry clearing cached recipes & images"
     },
     "manifest": {
       "screenshotWide": "Browse your family cookbook",

@@ -681,7 +681,7 @@ export function IngredientsPanel({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {canScale ? (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="icon"
@@ -755,12 +755,17 @@ export function IngredientsPanel({
 
         <ToggleGroup
           aria-label={t('systemAria')}
-          className="text-sm"
+          className="max-w-full flex-wrap text-sm"
           value={system}
           onValueChange={(next) => updateSystem(next as System)}
         >
           {SYSTEM_OPTIONS.map((s) => (
-            <ToggleGroupItem key={s} value={s} disabled={!mounted} className="px-2.5 py-1">
+            <ToggleGroupItem
+              key={s}
+              value={s}
+              disabled={!mounted}
+              className="flex-auto px-2.5 py-1"
+            >
               {t(`system.${s}`)}
             </ToggleGroupItem>
           ))}
@@ -901,7 +906,7 @@ export function IngredientsPanel({
                 id={pieceCountErrorId}
                 aria-live="polite"
                 aria-atomic="true"
-                className={cn('w-full text-xs text-destructive', !pieceCountInvalid && 'sr-only')}
+                className={cn('text-xs text-destructive', pieceCountInvalid ? 'w-full' : 'sr-only')}
               >
                 {pieceCountInvalid ? t('pieceCountInvalid') : ''}
               </p>

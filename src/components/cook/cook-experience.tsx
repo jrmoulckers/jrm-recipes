@@ -1483,6 +1483,16 @@ function ActiveTimersPanel({
   );
 }
 
+type TimerDurationDraft = { text: string; value: number | null };
+
+// Listen on input, including invalid edits whose sanitized value is still empty.
+function readTimerDurationDraft(input: HTMLInputElement): TimerDurationDraft {
+  return {
+    text: input.value,
+    value: input.validity.valid ? (input.value === '' ? 0 : input.valueAsNumber) : null,
+  };
+}
+
 /**
  * Multiple labeled + ad-hoc timers (#392). Cooks can run several countdowns at
  * once: an extra timer for the current step, or a free-standing one they name
@@ -1517,15 +1527,12 @@ function CookTimersPanel({
 }) {
   const tTim = useTranslations('cook.timers');
   const [label, setLabel] = React.useState('');
-  const [minutes, setMinutes] = React.useState('');
-  const [seconds, setSeconds] = React.useState('');
+  const [minutes, setMinutes] = React.useState<TimerDurationDraft>({ text: '', value: 0 });
+  const [seconds, setSeconds] = React.useState<TimerDurationDraft>({ text: '', value: 0 });
 
-  const parsedMinutes = Number.parseInt(minutes, 10);
-  const parsedSeconds = Number.parseInt(seconds, 10);
   const totalSeconds =
-    (Number.isFinite(parsedMinutes) ? Math.max(0, parsedMinutes) : 0) * 60 +
-    (Number.isFinite(parsedSeconds) ? Math.max(0, parsedSeconds) : 0);
-  const canAdd = totalSeconds > 0;
+    minutes.value !== null && seconds.value !== null ? minutes.value * 60 + seconds.value : null;
+  const canAdd = totalSeconds !== null && totalSeconds > 0 && Number.isFinite(totalSeconds * 1000);
 
   const stepDefaultLabel = tTim('stepDefaultLabel', {
     number: currentStepNumber,
@@ -1533,19 +1540,19 @@ function CookTimersPanel({
 
   function reset() {
     setLabel('');
-    setMinutes('');
-    setSeconds('');
+    setMinutes({ text: '', value: 0 });
+    setSeconds({ text: '', value: 0 });
   }
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canAdd) return;
-    onAdd({
+    if (!canAdd || totalSeconds === null || !event.currentTarget.reportValidity()) return;
+    const id = onAdd({
       label: label.trim() || stepDefaultLabel,
       durationSeconds: totalSeconds,
       stepPosition: currentStep.position,
     });
-    reset();
+    if (id !== null) reset();
   }
 
   function addStepTimer() {
@@ -1674,8 +1681,8 @@ function CookTimersPanel({
               type="number"
               inputMode="numeric"
               min={0}
-              value={minutes}
-              onChange={(event) => setMinutes(event.target.value)}
+              value={minutes.text}
+              onInput={(event) => setMinutes(readTimerDurationDraft(event.currentTarget))}
               placeholder={tTim('minutesPlaceholder')}
               className={cn('w-full', largeTargets && 'h-12 text-base')}
             />
@@ -1691,8 +1698,8 @@ function CookTimersPanel({
               inputMode="numeric"
               min={0}
               max={59}
-              value={seconds}
-              onChange={(event) => setSeconds(event.target.value)}
+              value={seconds.text}
+              onInput={(event) => setSeconds(readTimerDurationDraft(event.currentTarget))}
               placeholder={tTim('secondsPlaceholder')}
               className={cn('w-full', largeTargets && 'h-12 text-base')}
             />
