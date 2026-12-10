@@ -82,10 +82,12 @@ The offline page lives at [`src/app/~offline/page.tsx`](../src/app/~offline/page
 
 [`tests/e2e/bug-1219.spec.ts`](../tests/e2e/bug-1219.spec.ts) alone uses the installed
 Playwright `chrome` channel and requires Chrome 155 or newer. The bundled browser reported
-`navigator.onLine` as true after an offline document navigation despite blocked transport
-([Playwright #42174](https://github.com/microsoft/playwright/issues/42174)). The spec asserts
-offline state before and after navigation and attaches the driver, channel, and effective browser
-version. Missing, old, or incompatible Chrome fails setup; there is no installation fallback.
+`navigator.onLine` as true after an offline document navigation despite blocked transport.
+The [upstream navigation-control test](https://github.com/microsoft/playwright/blob/v1.64.0/tests/library/browsercontext-basic.spec.ts)
+skips Chromium below 155; this motivates the venue, not a causal diagnosis of the earlier reset
+or a universal driver-compatibility guarantee. The spec asserts offline state before and after
+navigation and attaches the driver, channel, and effective browser version. Missing, old, or
+incompatible Chrome fails setup; there is no installation fallback.
 Other specs retain their configured browser. This CI venue does not establish installed-PWA,
 physical-device, or production acceptance.
 
