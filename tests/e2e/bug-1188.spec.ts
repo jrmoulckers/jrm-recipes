@@ -97,6 +97,7 @@ for (const entry of ['profile', 'header'] as const) {
   }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
+    if (entry === 'header') await page.setViewportSize({ width: 1440, height: 1030 });
     await page.goto('/profile');
     if (entry === 'header') {
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
