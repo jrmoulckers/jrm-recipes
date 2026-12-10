@@ -46,6 +46,7 @@ export const test = Object.assign((title, body) => journeys.push({ title, body }
         testDir: root,
         testMatch: 'control.spec.mjs',
         outputDir: path.join(root, 'results'),
+        preserveOutput: 'never',
         retries: 0,
         workers: 1,
         reporter: [['json']],
@@ -145,6 +146,17 @@ test('primary only', async () => {
     expect(report.errors).toEqual([]);
     const specs = report.suites.flatMap((suite) => suite.specs);
     expect(specs).toHaveLength(11);
+    console.info(
+      'Silent speech first outcomes:',
+      JSON.stringify(
+        specs.map((spec) => ({
+          title: spec.title,
+          results: spec.tests.flatMap((test) =>
+            test.results.map(({ status, retry, errors }) => ({ status, retry, errors })),
+          ),
+        })),
+      ),
+    );
     const result = (title) => {
       const spec = specs.find((candidate) => candidate.title === title);
       expect(spec, title).toBeDefined();
@@ -160,8 +172,9 @@ test('primary only', async () => {
       ]) {
         const row = result(`${title} ${index}`);
         expect(row.status).toBe('failed');
-        const diagnostic = row.errors.map((error) => error.message).join('\n');
+        const diagnostic = row.errors[0].message;
         expect(diagnostic).toContain(primary);
+        expect(diagnostic.startsWith(`Error: ${primary}`)).toBe(true);
         expect(diagnostic).toContain('Secondary cleanup failure:');
         expect(diagnostic).toContain('Silent speech mock disappeared before cleanup');
         expect(diagnostic.indexOf(primary)).toBeLessThan(
