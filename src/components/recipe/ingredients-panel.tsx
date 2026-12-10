@@ -760,7 +760,12 @@ export function IngredientsPanel({
           onValueChange={(next) => updateSystem(next as System)}
         >
           {SYSTEM_OPTIONS.map((s) => (
-            <ToggleGroupItem key={s} value={s} disabled={!mounted} className="flex-auto px-2.5 py-1">
+            <ToggleGroupItem
+              key={s}
+              value={s}
+              disabled={!mounted}
+              className="flex-auto px-2.5 py-1"
+            >
               {t(`system.${s}`)}
             </ToggleGroupItem>
           ))}
