@@ -20,7 +20,7 @@ function loopbackOrigin(baseURL: string | undefined) {
 }
 
 const test = base.extend<{ carbonaraSlug: string }>({
-  carbonaraSlug: async ({ baseURL }, use) => {
+  carbonaraSlug: async ({ baseURL }, provide) => {
     const origin = loopbackOrigin(baseURL);
     const databaseUrl = process.env.DATABASE_URL;
     if (!databaseUrl) throw new Error('#1228 requires a disposable loopback DATABASE_URL.');
@@ -85,7 +85,7 @@ const test = base.extend<{ carbonaraSlug: string }>({
         return insertedIds;
       });
       try {
-        await use(slug);
+        await provide(slug);
       } finally {
         await sql.begin(async (tx) => {
           await tx`delete from recipes where id = ${recipeId} and author_id = ${ownerId}`;
