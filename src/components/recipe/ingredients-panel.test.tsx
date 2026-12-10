@@ -368,6 +368,51 @@ describe('IngredientsPanel Scale to target bounds (#1180)', () => {
   });
 });
 
+describe('IngredientsPanel servings action reflow (#1214)', () => {
+  it.each(['ltr', 'rtl'])(
+    'keeps optional actions and scaling behavior in the wrapping cluster (%s)',
+    async (dir) => {
+      const user = userEvent.setup();
+      render(
+        <div dir={dir}>
+          <IngredientsPanel
+            ingredients={ingredients}
+            baseServings={4}
+            servingsNoun="generous family portions"
+          />
+        </div>,
+      );
+
+      const more = screen.getByRole('button', { name: 'More servings' });
+      const cluster = more.parentElement!;
+      expect(cluster).toHaveClass('flex-wrap');
+      expect(within(cluster).getByText('generous family portions')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument();
+      const metric = screen.getByRole('button', { name: 'Metric', exact: true });
+      await user.click(metric);
+      more.focus();
+      await user.keyboard('{Enter}{Enter}');
+      expect(screen.getByRole('button', { name: /300 g\s*flour/ })).toBeInTheDocument();
+      expect(within(cluster).getByRole('button', { name: 'Reset' })).toBeEnabled();
+
+      const bakers = within(cluster).getByRole('button', { name: "Baker's %" });
+      await user.click(bakers);
+      expect(bakers).toHaveAttribute('aria-pressed', 'true');
+      await user.click(bakers);
+      await user.click(within(cluster).getByRole('button', { name: 'Fewer servings' }));
+      expect(screen.getByRole('button', { name: /250 g\s*flour/ })).toBeInTheDocument();
+      await user.click(within(cluster).getByRole('button', { name: 'Scale to…' }));
+      await user.type(screen.getByRole('spinbutton', { name: 'Target amount' }), '400');
+      await user.click(screen.getByRole('button', { name: 'Apply', exact: true }));
+      expect(screen.getByRole('button', { name: /400 g\s*flour/ })).toBeInTheDocument();
+      await user.click(within(cluster).getByRole('button', { name: 'Reset' }));
+      expect(screen.getByRole('button', { name: /200 g\s*flour/ })).toBeInTheDocument();
+      expect(metric).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument();
+    },
+  );
+});
+
 describe('IngredientsPanel fractional egg scaling', () => {
   it('keeps yolks distinct from whole eggs when increasing four servings to five', async () => {
     const user = userEvent.setup();
