@@ -165,6 +165,14 @@ async function expectActionUsable(action: Locator) {
   await action.click({ trial: true });
 }
 
+async function clickPreparedMore(more: Locator) {
+  await more.evaluate((button) =>
+    button.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' }),
+  );
+  await expect(more).toBeInViewport({ ratio: 1 });
+  await more.click({ scroll: 'none' });
+}
+
 for (const width of [320, 363, 390, 1194]) {
   test(`servings actions stay inside content with Reset visible at ${width}px (#1214)`, async ({
     page,
@@ -183,8 +191,8 @@ for (const width of [320, 363, 390, 1194]) {
     expect(base).toBeGreaterThan(0);
     const originalAmounts = await amounts.allTextContents();
     expect(originalAmounts.length).toBeGreaterThan(0);
-    await more.click();
-    await more.click();
+    await clickPreparedMore(more);
+    await clickPreparedMore(more);
     await expect(count).toHaveText(String(base + 2));
     await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
     await expectServingsContained(page);
@@ -249,8 +257,8 @@ for (const [locale, catalog] of [
       await expect(bakers).toBeVisible();
       await expectServingsContained(page, cluster);
 
-      await more.click();
-      await more.click();
+      await clickPreparedMore(more);
+      await clickPreparedMore(more);
       await expect(count).toHaveText(number.format(14));
       for (const action of [reset, scale, bakers]) await expectActionUsable(action);
       await expectServingsContained(page, cluster);
