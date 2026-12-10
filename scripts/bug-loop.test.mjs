@@ -310,7 +310,10 @@ describe('test execution and production wiring', () => {
         );
       }
       expect(test.results.at(-1).errors).toEqual([]);
-      expect(result.status, `Real repository CI exit policy for ${title}`).toBe(flaky ? 1 : 0);
+      expect(
+        result.status,
+        `Real repository CI exit policy for ${title}\nControlled Playwright JSON:\n${result.stdout}`,
+      ).toBe(flaky ? 1 : 0);
     }
   }, 60000);
 
