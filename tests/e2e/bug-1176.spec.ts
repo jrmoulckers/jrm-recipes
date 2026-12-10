@@ -64,10 +64,7 @@ async function expectBottomTabs(page: Page) {
 }
 
 for (const width of [1194, 739]) {
-  test(`bug-1176: ordinary cook routes retain bottom tabs at ${width}px`, async ({
-    page,
-    profilePath,
-  }) => {
+  test(`bug-1176: ordinary cook routes at ${width}px`, async ({ page, profilePath }) => {
     await page.setViewportSize({ width, height: 1030 });
     await page.goto('/pricing');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
