@@ -1,6 +1,14 @@
 // @vitest-environment node
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -143,6 +151,130 @@ describe('reported-bug risk boundary', () => {
 });
 
 describe('test execution and production wiring', () => {
+  const discoveryFixture = () => {
+    const root = mkdtempSync(resolve('node_modules', '.discovery-policy-'));
+    fixtures.push(root);
+    symlinkSync(resolve('scripts'), join(root, 'scripts'), 'dir');
+    mkdirSync(join(root, 'ci-artifact'));
+    writeFileSync(join(root, 'package.json'), '{"type":"module"}');
+    writeFileSync(
+      join(root, 'playwright.config.mjs'),
+      `export default {
+        testDir: '.', testMatch: 'collection.spec.mjs',
+        projects: [{ name: 'chromium' }],
+      };`,
+    );
+    writeFileSync(
+      join(root, 'collection.spec.mjs'),
+      `import { test } from '@playwright/test';
+       test('collection inventory positive', () => {});`,
+    );
+    const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const runStep = (name) => {
+      const body = ci.match(
+        new RegExp(
+          `      - name: ${name}\\n(?:        if: always\\(\\)\\n)?        run: \\|\\n((?:          [^\\n]*\\n|\\n)+)`,
+        ),
+      )?.[1];
+      expect(body, `Actual CI step must exist: ${name}`).toBeTruthy();
+      const result = spawnSync('bash', ['-euo', 'pipefail', '-c', body.replace(/^ {10}/gm, '')], {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 20000,
+        maxBuffer: 8 * 1024 * 1024,
+        env: {
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(
+              ([name]) => !name.toUpperCase().startsWith('PLAYWRIGHT_JSON_'),
+            ),
+          ),
+          CI: 'true',
+          TMPDIR: root,
+          TMP: root,
+          TEMP: root,
+          PLAYWRIGHT_TRANSFORM_CACHE_DIR: join(root, 'transform-cache'),
+          PWTEST_CACHE_DIR: join(root, 'transform-cache'),
+        },
+      });
+      expect(result.error, result.stderr).toBeUndefined();
+      expect(result.pid, result.stderr).toBeGreaterThan(0);
+      expect(result.signal, result.stderr).toBeNull();
+      return result;
+    };
+    return { root, runStep };
+  };
+
+  it('retains accepted real collection and raw diagnostics after the HTML reporter replaces its directory', () => {
+    const { root, runStep } = discoveryFixture();
+    const collection = runStep('Collect full Playwright discovery');
+    expect(collection.status, collection.stderr).toBe(0);
+    mkdirSync(join(root, 'playwright-report'));
+    writeFileSync(join(root, 'playwright-report', 'stale.txt'), 'old HTML report');
+    rmSync(join(root, 'playwright-report'), { recursive: true });
+    mkdirSync(join(root, 'playwright-report'));
+    writeFileSync(join(root, 'playwright-report', 'index.html'), 'current HTML report');
+    const retention = runStep('Retain Playwright discovery');
+    expect(retention.status, retention.stderr).toBe(0);
+    const report = join(root, 'playwright-report');
+    expect(
+      existsSync(join(report, 'discovery.status.json')),
+      'Accepted collection must retain its actual command/exit status',
+    ).toBe(true);
+    expect(JSON.parse(readFileSync(join(report, 'discovery.status.json'), 'utf8'))).toMatchObject({
+      state: 'accepted',
+      command: ['pnpm', 'exec', 'playwright', 'test', '--list', '--reporter=json'],
+      exitCode: 0,
+      signal: null,
+      testCount: 1,
+    });
+    const accepted = readFileSync(join(report, 'discovery.json'));
+    expect(readFileSync(join(report, 'discovery.pending.json'))).toEqual(accepted);
+    expect(readFileSync(join(report, 'discovery.stderr.log'))).toEqual(Buffer.alloc(0));
+    const inventory = JSON.parse(accepted.toString('utf8'));
+    expect(inventory.errors).toEqual([]);
+    expect(inventory.suites[0].specs[0].title).toBe('collection inventory positive');
+    expect(readFileSync(join(report, 'index.html'), 'utf8')).toBe('current HTML report');
+    expect(existsSync(join(report, 'stale.txt'))).toBe(false);
+  }, 30000);
+
+  it('retains the named real collection failure without accepting its payload or stale inventory', () => {
+    const { root, runStep } = discoveryFixture();
+    const stale = JSON.stringify({ suites: [{ specs: [{ title: 'stale inventory' }] }] });
+    writeFileSync(join(root, 'ci-artifact', 'playwright-discovery.json'), stale);
+    mkdirSync(join(root, 'playwright-report'));
+    writeFileSync(join(root, 'playwright-report', 'discovery.json'), stale);
+    writeFileSync(
+      join(root, 'collection.spec.mjs'),
+      `process.stderr.write('collection-1279-controlled-stderr\\n');
+       throw new Error('collection-1279-controlled-import-failure');`,
+    );
+    const collection = runStep('Collect full Playwright discovery');
+    expect(collection.status, collection.stdout + collection.stderr).toBe(1);
+    const retention = runStep('Retain Playwright discovery');
+    expect(retention.status, retention.stdout + retention.stderr).toBe(1);
+    const report = join(root, 'playwright-report');
+    expect(
+      existsSync(join(report, 'discovery.status.json')),
+      'Failed collection must retain its actual command/exit status',
+    ).toBe(true);
+    expect(JSON.parse(readFileSync(join(report, 'discovery.status.json'), 'utf8'))).toMatchObject({
+      state: 'command-failed',
+      command: ['pnpm', 'exec', 'playwright', 'test', '--list', '--reporter=json'],
+      exitCode: 1,
+      signal: null,
+    });
+    const pending = readFileSync(join(report, 'discovery.pending.json'));
+    expect(pending).toEqual(
+      readFileSync(join(root, 'ci-artifact', 'playwright-discovery.pending.json')),
+    );
+    expect(pending.toString('utf8')).toContain('collection-1279-controlled-import-failure');
+    expect(readFileSync(join(report, 'discovery.stderr.log'), 'utf8')).toContain(
+      'collection-1279-controlled-stderr',
+    );
+    expect(existsSync(join(report, 'discovery.json'))).toBe(false);
+    expect(existsSync(join(root, 'ci-artifact', 'playwright-discovery.json'))).toBe(false);
+  }, 30000);
+
   it('requires executed passing tests in each exact changed unit file, not just another badge file', () => {
     const selection = select();
     const file = { name: resolve(selection.unit[0]), assertionResults: [{ status: 'passed' }] };
