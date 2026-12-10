@@ -113,6 +113,22 @@ describe('workflow integrity policy', () => {
     expect(packageBuild).toContain('serviceWorkerAssets.includes("sw.js")');
   });
 
+  it('retains only Lighthouse reports and safe startup summaries, including the hidden output directory', () => {
+    const job = jobBlocks(ci).find(({ name }) => name === 'lighthouse');
+    expect(job).toBeDefined();
+    const upload = job.body.slice(job.body.indexOf('- name: Upload Lighthouse reports'));
+    expect(upload).toContain('if: always()');
+    expect(upload).toContain('include-hidden-files: true');
+    expect(upload).toContain('if-no-files-found: error');
+    expect(upload).toContain('.lighthouseci/*.report.html');
+    expect(upload).toContain('.lighthouseci/*.report.json');
+    expect(upload).toContain('.lighthouseci/chrome-startup.json');
+    expect(upload).toContain('.lighthouseci/chrome-startup-probe.json');
+    expect(upload).not.toMatch(/^\s+path: \.lighthouseci\s*$/m);
+    expect(upload).not.toContain('chrome-err.log');
+    expect(upload).not.toContain('user-data');
+  });
+
   it('keeps only product-specialized runner jobs local', () => {
     const names = jobBlocks(ci).map(({ name }) => name);
     for (const replacedJob of [

@@ -2899,6 +2899,8 @@
       "pause": "Pause",
       "resume": "Resume",
       "start": "Read this to me",
+      "retry": "Try reading again",
+      "error": "Read-aloud stopped because your device couldn't play the audio. Try reading again.",
       "previousStep": "Previous recipe step",
       "reReadStep": "Re-read this recipe step",
       "nextStep": "Next recipe step",

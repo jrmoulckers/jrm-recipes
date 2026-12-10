@@ -811,7 +811,7 @@ export function RecipeSearchControls({
               value={activeSearch.difficulty ?? ANY}
               onValueChange={(value) => pushParams({ difficulty: value })}
             >
-              <SelectTrigger className="min-w-32">
+              <SelectTrigger className="min-w-32" aria-label={t('field.difficulty')}>
                 <SelectValue placeholder={t('anyLevel')} />
               </SelectTrigger>
               <SelectContent>
@@ -830,7 +830,7 @@ export function RecipeSearchControls({
               value={activeSearch.maxTime != null ? String(activeSearch.maxTime) : ANY}
               onValueChange={(value) => pushParams({ maxTime: value })}
             >
-              <SelectTrigger className="min-w-32">
+              <SelectTrigger className="min-w-32" aria-label={t('field.maxTime')}>
                 <SelectValue placeholder={t('anyTime')} />
               </SelectTrigger>
               <SelectContent>
@@ -891,7 +891,7 @@ export function RecipeSearchControls({
                 value={activeSearch.safeFor ?? ANY}
                 onValueChange={(value) => pushParams({ safeFor: value })}
               >
-                <SelectTrigger className="min-w-36">
+                <SelectTrigger className="min-w-36" aria-label={t('field.safeFor')}>
                   <SelectValue placeholder={t('anyone')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -918,7 +918,7 @@ export function RecipeSearchControls({
                 value={activeSearch.group ?? ANY}
                 onValueChange={(value) => pushParams({ group: value })}
               >
-                <SelectTrigger className="min-w-36">
+                <SelectTrigger className="min-w-36" aria-label={t('field.family')}>
                   <SelectValue placeholder={t('anyFamily')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -939,7 +939,7 @@ export function RecipeSearchControls({
                 value={activeSearch[def.param] != null ? String(activeSearch[def.param]) : ANY}
                 onValueChange={(value) => pushParams({ [def.param]: value })}
               >
-                <SelectTrigger className="min-w-36">
+                <SelectTrigger className="min-w-36" aria-label={t(`field.${def.param}`)}>
                   <SelectValue placeholder={t('anyAmount')} />
                 </SelectTrigger>
                 <SelectContent>

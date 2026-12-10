@@ -12,8 +12,10 @@ import * as React from 'react';
  * to the next step when one finishes.
  *
  * Robustness notes:
- *  - A monotonic token invalidates a superseded utterance's `onend`, so
- *    stopping / jumping never triggers a stale auto-advance.
+ *  - A monotonic token invalidates superseded or settled utterance callbacks,
+ *    so stopping / jumping never triggers a stale auto-advance or false error.
+ *  - Speech errors settle playback and expose retry feedback. Native
+ *    cancellation/interruption settles quietly rather than claiming playback.
  *  - Pause/resume use the native API when available. If a browser drops resume
  *    (a known Chrome quirk on long utterances) the user can still Stop + replay.
  *  - Everything is a no-op when the API is missing (`supported: false`) so the
@@ -27,6 +29,8 @@ export type ReadAloudController = {
   status: ReadAloudStatus;
   /** Index of the step being read, or -1 when idle. */
   index: number;
+  /** Active terminal failure, cleared when starting again or stopping. */
+  error: SpeechSynthesisErrorCode | null;
   /** Start reading from the top, or resume when paused. */
   play: () => void;
   pause: () => void;
@@ -40,7 +44,7 @@ export type ReadAloudController = {
 function hasSpeech(): boolean {
   return (
     typeof window !== 'undefined' &&
-    'speechSynthesis' in window &&
+    Boolean(window.speechSynthesis) &&
     typeof window.SpeechSynthesisUtterance === 'function'
   );
 }
@@ -49,13 +53,14 @@ export function useReadAloud(steps: string[]): ReadAloudController {
   const [supported, setSupported] = React.useState(false);
   const [status, setStatus] = React.useState<ReadAloudStatus>('idle');
   const [index, setIndex] = React.useState(-1);
+  const [error, setError] = React.useState<SpeechSynthesisErrorCode | null>(null);
 
   // Latest steps + status without rebuilding callbacks or re-arming utterances.
   const stepsRef = React.useRef(steps);
   stepsRef.current = steps;
   const statusRef = React.useRef(status);
   statusRef.current = status;
-  // Bumped on every new/cancelled utterance to invalidate stale onend callbacks.
+  // Bumped on every new/cancelled/settled utterance to invalidate stale callbacks.
   const tokenRef = React.useRef(0);
 
   React.useEffect(() => {
@@ -67,6 +72,8 @@ export function useReadAloud(steps: string[]): ReadAloudController {
     const list = stepsRef.current;
     const token = (tokenRef.current += 1);
     window.speechSynthesis.cancel();
+    if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+    setError(null);
 
     if (start < 0 || start >= list.length) {
       setStatus('idle');
@@ -96,9 +103,18 @@ export function useReadAloud(steps: string[]): ReadAloudController {
       const nextIndex = start + 1;
       if (nextIndex < stepsRef.current.length) speakFrom(nextIndex);
       else {
+        tokenRef.current += 1;
         setStatus('idle');
         setIndex(-1);
       }
+    };
+    utterance.onerror = (event) => {
+      if (tokenRef.current !== token) return;
+      tokenRef.current += 1;
+      window.speechSynthesis.cancel();
+      setStatus('idle');
+      setIndex(-1);
+      setError(event.error === 'canceled' || event.error === 'interrupted' ? null : event.error);
     };
     window.speechSynthesis.speak(utterance);
   }, []);
@@ -125,6 +141,7 @@ export function useReadAloud(steps: string[]): ReadAloudController {
     if (hasSpeech()) window.speechSynthesis.cancel();
     setStatus('idle');
     setIndex(-1);
+    setError(null);
   }, []);
 
   const replay = React.useCallback(() => {
@@ -153,6 +170,7 @@ export function useReadAloud(steps: string[]): ReadAloudController {
     supported,
     status,
     index,
+    error,
     play,
     pause,
     stop,
