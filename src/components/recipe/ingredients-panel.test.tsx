@@ -100,11 +100,15 @@ describe('IngredientsPanel piece-count drafts', () => {
     'suppresses the target for invalid draft %s and recovers without changing batch weight',
     async (draft) => {
       const user = userEvent.setup();
-      render(
+      const { container } = render(
         <IngredientsPanel ingredients={pieceIngredients} baseServings={4} servingsNoun="pieces" />,
       );
       const count = screen.getByRole('spinbutton', { name: 'Number of pieces' });
+      const error = container.querySelector('p[aria-live="polite"][aria-atomic="true"]');
 
+      expect(error).toBeEmptyDOMElement();
+      expect(error).toHaveClass('sr-only');
+      expect(error).not.toHaveClass('w-full');
       expect(screen.getByText('= 164 g each')).toBeInTheDocument();
       await user.type(count, '8');
       expect(screen.getByText('= 82 g each')).toBeInTheDocument();
@@ -116,6 +120,8 @@ describe('IngredientsPanel piece-count drafts', () => {
       expect(count).toHaveAttribute('aria-invalid', 'true');
       expect(count).toHaveAccessibleDescription('Enter a whole number of pieces, at least 1.');
       expect(screen.getByText('Enter a whole number of pieces, at least 1.')).toBeVisible();
+      expect(error).toHaveClass('w-full');
+      expect(error).not.toHaveClass('sr-only');
       expect(screen.getByText('656 g')).toBeInTheDocument();
 
       await user.clear(count);
@@ -123,6 +129,9 @@ describe('IngredientsPanel piece-count drafts', () => {
       expect(screen.getByText('= 219 g each')).toBeInTheDocument();
       expect(count).not.toHaveAttribute('aria-invalid', 'true');
       expect(count).not.toHaveAttribute('aria-describedby');
+      expect(error).toBeEmptyDOMElement();
+      expect(error).toHaveClass('sr-only');
+      expect(error).not.toHaveClass('w-full');
 
       await user.clear(count);
       expect(screen.getByText('= 164 g each')).toBeInTheDocument();
