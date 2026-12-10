@@ -769,6 +769,7 @@ async function findAssessmentRows(recipeIds: readonly string[], readableScopes: 
 export type DietaryAssessmentReadRow = Awaited<ReturnType<typeof findAssessmentRows>>[number];
 
 export type DietaryAssessmentReadBatch = {
+  missingRecipeIds: ReadonlySet<string>;
   ingredientsByRecipeId: Map<string, DietaryIngredientInput[]>;
   assessmentsByRecipeId: Map<string, DietaryAssessmentReadRow[]>;
 };
@@ -782,21 +783,25 @@ export type DietaryAssessmentReadAuthorization = {
  * Authorization, freshness, and profile ownership are applied once to the
  * complete set so card feeds use a fixed number of queries rather than one
  * authorization/profile/assessment sequence per card.
+ * Only list enrichment may omit identities missing from the initial lookup;
+ * existing but unauthorized recipes still reject the complete batch.
  */
 export async function loadDietaryAssessmentReadBatch(
   recipeIds: readonly string[],
   actorId: string | null,
   authorization: DietaryAssessmentReadAuthorization = {},
+  missingRecipes: 'reject' | 'omit' = 'reject',
 ): Promise<DietaryAssessmentReadBatch> {
-  const ids = [...new Set(recipeIds)];
+  const requestedIds = [...new Set(recipeIds)];
   const empty = {
+    missingRecipeIds: new Set<string>(),
     ingredientsByRecipeId: new Map<string, DietaryIngredientInput[]>(),
     assessmentsByRecipeId: new Map<string, DietaryAssessmentReadRow[]>(),
   };
-  if (ids.length === 0) return empty;
+  if (requestedIds.length === 0) return empty;
 
   const recipeRows = await db.query.recipes.findMany({
-    where: and(inArray(recipes.id, ids), isNull(recipes.deletedAt)),
+    where: and(inArray(recipes.id, requestedIds), isNull(recipes.deletedAt)),
     columns: {
       id: true,
       authorId: true,
@@ -807,7 +812,12 @@ export async function loadDietaryAssessmentReadBatch(
     },
   });
   const recipesById = new Map(recipeRows.map((recipe) => [recipe.id, recipe]));
-  if (ids.some((recipeId) => !recipesById.has(recipeId))) throw new DomainError('NOT_FOUND');
+  const missingRecipeIds = new Set(requestedIds.filter((recipeId) => !recipesById.has(recipeId)));
+  if (missingRecipes === 'reject' && missingRecipeIds.size > 0) {
+    throw new DomainError('NOT_FOUND');
+  }
+  const ids = requestedIds.filter((recipeId) => !missingRecipeIds.has(recipeId));
+  if (ids.length === 0) return { ...empty, missingRecipeIds };
 
   let profileIds: string[] = [];
   if (actorId) {
@@ -934,7 +944,7 @@ export async function loadDietaryAssessmentReadBatch(
     }
     assessmentsByRecipeId.get(row.recipeId)?.push(row);
   }
-  return { ingredientsByRecipeId, assessmentsByRecipeId };
+  return { missingRecipeIds, ingredientsByRecipeId, assessmentsByRecipeId };
 }
 
 /**

@@ -169,6 +169,25 @@ describe('loadDietaryAssessmentReadBatch', () => {
     expect(dbMock.query.dietaryAssessments.findMany).not.toHaveBeenCalled();
   });
 
+  it('reports missing identities separately from existing recipes without ingredients', async () => {
+    dbMock.query.recipes.findMany.mockResolvedValue([
+      { id: 'empty_recipe', authorId: 'author_1', visibility: 'public', groupId: null },
+    ]);
+
+    const batch = await loadDietaryAssessmentReadBatch(
+      ['vanished', 'empty_recipe', 'vanished'],
+      null,
+      {},
+      'omit',
+    );
+
+    expect([...batch.missingRecipeIds]).toEqual(['vanished']);
+    expect([...batch.ingredientsByRecipeId]).toEqual([['empty_recipe', []]]);
+    expect([...batch.assessmentsByRecipeId]).toEqual([['empty_recipe', []]]);
+    const { params } = new PgDialect().sqlToQuery(ingredientWhere.mock.calls[0]?.[0] as SQL);
+    expect(params).toEqual(['empty_recipe']);
+  });
+
   it.each([
     { actorId: null, visibility: 'private' },
     { actorId: 'viewer_1', visibility: 'private' },
