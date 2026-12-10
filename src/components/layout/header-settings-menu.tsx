@@ -1,5 +1,6 @@
 'use client';
 
+import { useId } from 'react';
 import { useTranslations } from 'next-intl';
 import { SlidersHorizontal } from 'lucide-react';
 
@@ -24,6 +25,7 @@ import { OfflineStorageMenu } from '~/components/pwa/offline-storage-menu';
  * own dropdown/dialog from inside this popover without collapsing it.
  */
 export function HeaderSettingsMenu() {
+  const titleId = useId();
   const t = useTranslations('nav');
   const tp = useTranslations('profile.preferences');
 
@@ -34,8 +36,11 @@ export function HeaderSettingsMenu() {
           <SlidersHorizontal className="size-5" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 p-1.5">
-        <p className="px-2 py-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+      <PopoverContent align="end" className="w-64 p-1.5" aria-labelledby={titleId}>
+        <p
+          id={titleId}
+          className="px-2 py-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+        >
           {t('settings')}
         </p>
         <ul className="grid gap-0.5">
