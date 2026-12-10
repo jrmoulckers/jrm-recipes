@@ -1,3 +1,5 @@
+import { type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
@@ -29,11 +31,22 @@ const { dbMock, ingredientWhere } = vi.hoisted(() => {
 
 vi.mock('~/server/db', () => ({ db: dbMock, isDbConfigured: () => true }));
 
-import { dietaryIngredientFingerprint } from '~/lib/dietary-fingerprint';
+import {
+  customRestrictionTermsFingerprint,
+  dietaryIngredientFingerprint,
+} from '~/lib/dietary-fingerprint';
 import { dietaryRulesetVersion } from '~/lib/dietary-rules';
 import { listPublicRecipes } from '~/server/recipes/queries';
-import { loadDietaryAssessmentReadBatch } from './assessments';
-import { attachCardDietaryData } from './presentation';
+import {
+  listDietaryAssessmentsForViewer,
+  listPublicDietaryAssessments,
+  loadDietaryAssessmentReadBatch,
+} from './assessments';
+import {
+  attachCardDietaryData,
+  listAuthorizedRecipeDietaryAssessmentViews,
+  listRecipeDietaryAssessmentViews,
+} from './presentation';
 
 const recipeIds = Array.from({ length: 120 }, (_, index) => `recipe_${index}`);
 
@@ -132,6 +145,152 @@ describe('loadDietaryAssessmentReadBatch', () => {
       expect(dbMock.select).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('omits an entirely vanished card list but keeps single-resource reads strict', async () => {
+    dbMock.query.recipes.findMany.mockResolvedValue([]);
+
+    await expect(attachCardDietaryData([{ id: 'vanished' }])).resolves.toEqual([]);
+    await expect(
+      loadDietaryAssessmentReadBatch(['vanished'], null),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(listPublicDietaryAssessments('vanished')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(
+      listDietaryAssessmentsForViewer('vanished', 'viewer_1'),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(
+      listRecipeDietaryAssessmentViews('vanished', 'viewer_1'),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(
+      listAuthorizedRecipeDietaryAssessmentViews('vanished', 'live_token'),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(dbMock.select).not.toHaveBeenCalled();
+    expect(dbMock.query.dietaryAssessments.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { actorId: null, visibility: 'private' },
+    { actorId: 'viewer_1', visibility: 'private' },
+    { actorId: 'viewer_1', visibility: 'group' },
+    { actorId: null, visibility: 'unlisted' },
+    { actorId: 'viewer_1', visibility: 'unlisted' },
+  ])(
+    'still rejects an existing $visibility card for actor $actorId beside a vanished card',
+    async ({ actorId, visibility }) => {
+      dbMock.query.recipes.findMany.mockResolvedValue([
+        {
+          id: 'restricted',
+          authorId: 'someone_else',
+          visibility,
+          groupId: 'unrelated_group',
+          shareToken: 'rotated_token',
+          shareLinkEnabled: true,
+        },
+      ]);
+
+      await expect(
+        attachCardDietaryData([{ id: 'vanished' }, { id: 'restricted' }], actorId, {
+          shareToken: 'stale_token',
+        }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+      expect(dbMock.select).not.toHaveBeenCalled();
+      expect(dbMock.query.memberDietaryProfiles.findMany).not.toHaveBeenCalled();
+      expect(dbMock.query.dietaryAssessments.findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['access', 'declarations', 'ingredients', 'assessments'] as const)(
+    'propagates the original %s database failure instead of omitting cards',
+    async (stage) => {
+      const failure = new Error(`synthetic ${stage} database failure`);
+      dbMock.query.recipes.findMany.mockResolvedValue([
+        { id: 'survivor', authorId: 'author_1', visibility: 'public', groupId: null },
+      ]);
+      if (stage === 'access') {
+        dbMock.query.recipes.findMany.mockRejectedValueOnce(failure);
+      } else if (stage === 'declarations') {
+        dbMock.query.recipes.findMany
+          .mockResolvedValueOnce([
+            { id: 'survivor', authorId: 'author_1', visibility: 'public', groupId: null },
+          ])
+          .mockRejectedValueOnce(failure);
+      } else if (stage === 'ingredients') {
+        ingredientWhere.mockRejectedValueOnce(failure);
+      } else {
+        dbMock.query.dietaryAssessments.findMany.mockRejectedValueOnce(failure);
+      }
+
+      await expect(attachCardDietaryData([{ id: 'survivor' }])).rejects.toBe(failure);
+    },
+  );
+
+  it('keeps owner-scoped profile queries and freshness filtering for surviving cards', async () => {
+    dbMock.query.recipes.findMany.mockResolvedValue([
+      { id: 'survivor', authorId: 'viewer_1', visibility: 'private', groupId: null },
+    ]);
+    const terms = [{ term: 'milk', source: 'exact' as const, approved: true }];
+    dbMock.query.customDietaryRestrictions.findMany.mockResolvedValue([
+      { id: 'restriction_1', terms },
+    ]);
+    const fresh = {
+      recipeId: 'survivor',
+      scope: 'profile',
+      ownerUserId: 'viewer_1',
+      profileId: 'profile_1',
+      ruleId: 'allergen:dairy',
+      customRestrictionId: null,
+      source: 'on-device',
+      verdict: 'unknown',
+      confidence: 'needs-review',
+      ingredientFingerprint: dietaryIngredientFingerprint([]),
+      rulesetVersion: dietaryRulesetVersion(),
+      restrictionTermsVersion: null,
+      evidence: [],
+    };
+    const customFresh = {
+      ...fresh,
+      ruleId: null,
+      customRestrictionId: 'restriction_1',
+      restrictionTermsVersion: customRestrictionTermsFingerprint(terms),
+    };
+    dbMock.query.dietaryAssessments.findMany.mockResolvedValue([
+      fresh,
+      customFresh,
+      { ...fresh, ingredientFingerprint: 'stale-ingredients' },
+      { ...fresh, rulesetVersion: 'stale-rules' },
+      { ...customFresh, restrictionTermsVersion: 'stale-terms' },
+    ]);
+
+    const batch = await loadDietaryAssessmentReadBatch(['survivor'], 'viewer_1');
+
+    expect(batch.assessmentsByRecipeId.get('survivor')).toEqual([fresh, customFresh]);
+    const dialect = new PgDialect({ casing: 'snake_case' });
+    const profileQuery = dbMock.query.memberDietaryProfiles.findMany.mock.calls[0]?.[0] as {
+      where: SQL;
+    };
+    expect(dialect.sqlToQuery(profileQuery.where).params).toEqual(['viewer_1']);
+    const restrictionQuery = dbMock.query.customDietaryRestrictions.findMany.mock.calls[0]?.[0] as {
+      where: SQL;
+    };
+    expect(dialect.sqlToQuery(restrictionQuery.where).params).toEqual(['profile_1']);
+    const assessmentQuery = dbMock.query.dietaryAssessments.findMany.mock.calls[0]?.[0] as {
+      where: SQL;
+    };
+    const { sql, params } = dialect.sqlToQuery(assessmentQuery.where);
+    expect(params).toEqual([
+      'survivor',
+      'canonical',
+      'personal',
+      'viewer_1',
+      'profile',
+      'profile_1',
+    ]);
+    expect(sql).toContain('"owner_user_id"');
+    expect(sql).toContain('"profile_id"');
+    expect(sql).toContain('"invalidated_at" is null');
+  });
 
   it('loads a signed-in 120-card result set with a fixed seven queries', async () => {
     const batch = await loadDietaryAssessmentReadBatch(recipeIds, 'viewer_1');
