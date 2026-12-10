@@ -1,7 +1,8 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs';
 import { IntlWrapper } from '~/test/intl';
 import { RecipeDietaryAssessments } from './recipe-dietary-assessments';
 
@@ -171,9 +172,56 @@ describe('RecipeDietaryAssessments', () => {
 
     await user.click(screen.getByRole('button', { name: /Dairy-free\. Status: Review suggested/ }));
     await user.click(screen.getByRole('button', { name: 'Correct assessment' }));
+    expect(screen.getByText('Review ingredient analysis').closest('details')).toHaveAttribute('open');
+    expect(screen.getByText('Review milk')).toHaveFocus();
+  });
+
+  it('mounts Recipe before handing correction focus to its ingredient', async () => {
+    const user = userEvent.setup();
+    render(
+      <IntlWrapper>
+        <Tabs defaultValue="timeline">
+          <RecipeDietaryAssessments
+            canReview
+            assessments={[
+              {
+                ruleId: 'allergen:dairy',
+                source: 'deterministic',
+                verdict: 'conflicts',
+                confidence: 'high',
+                recognizedIngredients: 1,
+                totalIngredients: 1,
+                attentionIngredients: [{ ingredientId: 'milk', name: 'milk', kind: 'conflict' }],
+              },
+            ]}
+          />
+          <TabsList>
+            <TabsTrigger value="recipe" id="recipe-tab-trigger">
+              Recipe
+            </TabsTrigger>
+            <TabsTrigger value="timeline">Timeline</TabsTrigger>
+          </TabsList>
+          <TabsContent value="recipe" aria-labelledby="recipe-tab-trigger">
+            <details>
+              <summary>Review ingredient analysis</summary>
+              <h4 id="dietary-correction-milk" tabIndex={-1}>
+                Review milk
+              </h4>
+            </details>
+          </TabsContent>
+          <TabsContent value="timeline">Recipe timeline</TabsContent>
+        </Tabs>
+      </IntlWrapper>,
+    );
+
+    expect(screen.queryByText('Review milk')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Dairy-free\. Status: Review suggested/ }));
+    await user.click(screen.getByRole('button', { name: 'Correct assessment' }));
+
+    await waitFor(() => expect(screen.getByText('Review milk')).toHaveFocus());
+    expect(screen.getByRole('tab', { name: 'Recipe' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('Review ingredient analysis').closest('details')).toHaveAttribute(
       'open',
     );
-    expect(screen.getByText('Review milk')).toHaveFocus();
   });
 });
