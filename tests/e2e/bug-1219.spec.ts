@@ -2,7 +2,7 @@ import { createId } from '@paralleldrive/cuid2';
 import { expect, test, type Page } from '@playwright/test';
 import postgres from 'postgres';
 
-import enMessages from '../../src/messages/en.json';
+import enMessages from '../../src/messages/en.json' with { type: 'json' };
 import { DEV_IDENTITY_COOKIE, DEV_SIGNED_OUT } from '../../src/server/auth/dev-user';
 
 const SETTLE_MS = 2400;

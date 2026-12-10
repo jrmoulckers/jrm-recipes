@@ -33,7 +33,9 @@ describe('OfflineReconnect lifecycle (#1219)', () => {
 
     act(() => window.dispatchEvent(new Event('online')));
     expect(reconnectCalls()).toHaveLength(1);
-    const firstTimerIndex = setTimer.mock.calls.findIndex(([, delay]) => delay === RECONNECT_DELAY_MS);
+    const firstTimerIndex = setTimer.mock.calls.findIndex(
+      ([, delay]) => delay === RECONNECT_DELAY_MS,
+    );
     const firstTimer = setTimer.mock.results[firstTimerIndex]!.value;
     expect(screen.getByRole('button', { name: 'Reconnecting…' })).toBeDisabled();
     act(() => window.dispatchEvent(new Event('online')));
