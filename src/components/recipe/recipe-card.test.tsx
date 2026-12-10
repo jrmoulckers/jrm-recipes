@@ -6,6 +6,7 @@ import { RecipeCard, type CardRecipe } from './recipe-card';
 import { useActiveMemberStore } from '~/lib/active-member-store';
 import type { ReactElement } from 'react';
 import { IntlWrapper } from '~/test/intl';
+import { namespacesForPathname, pickMessages } from '~/i18n/messages';
 import en from '~/messages/en.json';
 import es from '~/messages/es.json';
 import de from '~/messages/de.json';
@@ -139,6 +140,28 @@ describe.each([
       expect(control).toHaveFocus();
     }
     expect(recipe).toEqual(original);
+  });
+
+  it.each([
+    '/',
+    '/collections',
+    '/collections/family',
+    '/cooks/julia',
+    '/discover',
+    '/recipes',
+    '/recipes/cook-with',
+    '/recipes/julia/sourdough',
+  ])('delivers the difficulty messages through the scoped provider for %s', (pathname) => {
+    const namespaces = namespacesForPathname(pathname);
+    expect(namespaces).not.toBeNull();
+    expect(namespaces).toContain('recipeDetail');
+    rtlRender(
+      <IntlWrapper locale={locale} messages={pickMessages(messages, namespaces)}>
+        <RecipeCard recipe={makeRecipe()} />
+      </IntlWrapper>,
+    );
+
+    expect(screen.getByText(messages.recipeDetail.difficulty.medium, { exact: true })).toBeVisible();
   });
 });
 
