@@ -275,6 +275,76 @@ describe('test execution and production wiring', () => {
     expect(existsSync(join(root, 'ci-artifact', 'playwright-discovery.json'))).toBe(false);
   }, 30000);
 
+  it('distinguishes invalid output, nonzero exits, spawn failure and missing diagnostics from inventory', () => {
+    const { root } = discoveryFixture();
+    const helper = resolve('scripts/playwright-discovery.mjs');
+    const invoke = (...args) => {
+      const result = spawnSync(process.execPath, [helper, ...args], {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+      expect(result.error, result.stderr).toBeUndefined();
+      expect(result.signal, result.stderr).toBeNull();
+      expect(result.pid, result.stderr).toBeGreaterThan(0);
+      return result;
+    };
+    const valid = JSON.stringify({
+      errors: [],
+      suites: [{ specs: [{ title: 'fixture', tests: [{}] }] }],
+    });
+    for (const [payload, exitCode, state] of [
+      ['{"suites":', 0, 'validation-failed'],
+      ['', 0, 'validation-failed'],
+      [JSON.stringify({ errors: [], suites: [] }), 0, 'validation-failed'],
+      [
+        JSON.stringify({ ...JSON.parse(valid), errors: [{ message: 'collection error' }] }),
+        0,
+        'validation-failed',
+      ],
+      [valid, 23, 'command-failed'],
+    ]) {
+      const command = [
+        process.execPath,
+        '-e',
+        `process.stdout.write(${JSON.stringify(payload)});
+         process.stderr.write('raw-stderr\\r\\n'); process.exit(${exitCode});`,
+      ];
+      const collection = invoke('collect', '--', ...command);
+      expect(collection.status, collection.stderr).toBe(exitCode || 1);
+      expect(invoke('retain').status).toBe(1);
+      const report = join(root, 'playwright-report');
+      expect(JSON.parse(readFileSync(join(report, 'discovery.status.json'), 'utf8'))).toMatchObject({
+        command,
+        state,
+        exitCode,
+        signal: null,
+        ...(state === 'validation-failed' ? { error: { message: expect.any(String) } } : {}),
+      });
+      expect(readFileSync(join(report, 'discovery.pending.json'))).toEqual(Buffer.from(payload));
+      expect(readFileSync(join(report, 'discovery.stderr.log'))).toEqual(
+        Buffer.from('raw-stderr\r\n'),
+      );
+      expect(existsSync(join(report, 'discovery.json'))).toBe(false);
+    }
+    const absentCommand = join(root, 'missing-collection-command');
+    expect(invoke('collect', '--', absentCommand).status).toBe(1);
+    expect(invoke('retain').status).toBe(1);
+    const statusPath = join(root, 'playwright-report', 'discovery.status.json');
+    expect(JSON.parse(readFileSync(statusPath, 'utf8'))).toMatchObject({
+      state: 'spawn-failed',
+      exitCode: null,
+      signal: null,
+      error: { code: 'ENOENT', message: expect.stringContaining(absentCommand) },
+    });
+    rmSync(join(root, 'ci-artifact', 'playwright-discovery.status.json'));
+    expect(invoke('retain').status).toBe(1);
+    expect(existsSync(statusPath)).toBe(false);
+    expect(
+      readFileSync(join(root, 'playwright-report', 'discovery.retention-error.log'), 'utf8'),
+    ).toContain('playwright-discovery.status.json');
+  }, 20000);
+
   it('requires executed passing tests in each exact changed unit file, not just another badge file', () => {
     const selection = select();
     const file = { name: resolve(selection.unit[0]), assertionResults: [{ status: 'passed' }] };
