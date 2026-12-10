@@ -7,10 +7,11 @@ production data and identities through a separately authorized transfer, retain
 Cloudinary, Clerk, Stripe and PostHog, and keep the canonical HTTPS domain unchanged.
 Native Vercel is a potential later target, not a prerequisite or available rollback.
 
-The initial preparation was published as [#1262](https://github.com/jrmoulckers/jrm-recipes/pull/1262)
-under separate approval accepting possible preview attempts. The independent-database
-delta remains local-only until separately authorized. Neither approval authorizes
-merge, provisioning, secret access, data transfer, deployment, DNS or activation.
+The initial preparation and independent-database delta were published as
+[#1262](https://github.com/jrmoulckers/jrm-recipes/pull/1262) under separate
+publication approvals accepting possible preview attempts. Current CI-first source
+refresh is review-only; publication does not authorize merge, provisioning, secret
+access, data transfer, deployment, DNS or activation.
 The independent [#1260](https://github.com/jrmoulckers/jrm-recipes/pull/1260)
 quota-policy proposal owns Git-deployment suppression, warming/watcher removal and
 bounded production verification. This preparation neither activates nor replaces it.
@@ -57,6 +58,13 @@ Use the repository-pinned pnpm and Node versions. The Dockerfile builds on Debia
 Node 24.15.0, copies standalone tracing output, static and generated public assets,
 and runs as `node`. It does not migrate or install anything at replica startup.
 The build requires the same eleven public build arguments plus `SOURCE_REVISION`.
+Pass the reviewed recovery inventory as `--build-arg BACKUP_RETENTION_HOURS=<hours>`
+and, when a fixed recovery copy exists,
+`--build-arg RECOVERY_COPY_EXPIRES_AT=<offset-aware-ISO-instant>`.
+These nonsecret arguments have no provider defaults: standalone build validation
+must reject missing rolling retention or an invalid fixed-copy expiry. Supply the
+reviewed inventory again at runtime; build arguments do not configure the runtime
+image. Do not substitute fixture values for the operator's recovery-copy inventory.
 
 Approved release tooling supplies the Actions key as:
 `--secret id=actions_key,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`.

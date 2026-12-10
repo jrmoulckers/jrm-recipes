@@ -10,6 +10,8 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
     pnpm install --frozen-lockfile --store-dir /pnpm/store
 COPY . .
 ARG SOURCE_REVISION
+ARG BACKUP_RETENTION_HOURS
+ARG RECOVERY_COPY_EXPIRES_AT
 ARG NEXT_PUBLIC_APP_URL
 ARG NEXT_PUBLIC_SITE_URL
 ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
