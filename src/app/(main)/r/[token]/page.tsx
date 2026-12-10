@@ -1,5 +1,6 @@
 import { type Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { getTranslations } from 'next-intl/server';
 
 import { brand } from '~/config/brand';
 import { getRecipeByShareToken } from '~/server/recipes/queries';
@@ -18,18 +19,18 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { token } = await parseTokenParams(params);
   const recipe = await getRecipeByShareToken(token);
+  const t = await getTranslations('metadata');
   if (!recipe) {
     return {
-      title: 'Shared recipe not found',
-      description: `This shared recipe link is not available on ${brand.name}.`,
+      title: t('sharedRecipe.notFoundTitle'),
+      description: t('sharedRecipe.notFoundDescription', { brand: brand.name }),
       robots: sharedRecipeRobots,
     };
   }
 
   return {
-    title: `Shared · ${recipe.title}`,
-    description:
-      recipe.description ?? `Open a private family recipe shared with you on ${brand.name}.`,
+    title: t('sharedRecipe.title', { title: recipe.title }),
+    description: recipe.description ?? t('sharedRecipe.description', { brand: brand.name }),
     robots: sharedRecipeRobots,
   };
 }

@@ -312,6 +312,12 @@
     }
   },
   "metadata": {
+    "sharedRecipe": {
+      "notFoundTitle": "Shared recipe not found",
+      "notFoundDescription": "This shared recipe link is not available on {brand}.",
+      "title": "Shared · {title}",
+      "description": "Open a private family recipe shared with you on {brand}."
+    },
     "tagline": "Family recipes, kept alive.",
     "description": "Create, cook, and pass down the recipes your family loves. Beautifully, together.",
     "shortcuts": {

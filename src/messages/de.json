@@ -312,6 +312,12 @@
     }
   },
   "metadata": {
+    "sharedRecipe": {
+      "notFoundTitle": "Geteiltes Rezept nicht gefunden",
+      "notFoundDescription": "Dieser Link zu einem geteilten Rezept ist auf {brand} nicht verfügbar.",
+      "title": "Geteilt · {title}",
+      "description": "Öffne ein privates Familienrezept, das auf {brand} mit dir geteilt wurde."
+    },
     "tagline": "Familienrezepte, lebendig bewahrt.",
     "description": "Erstelle, koche und gib die Lieblingsrezepte deiner Familie weiter. Schön, gemeinsam.",
     "shortcuts": {
