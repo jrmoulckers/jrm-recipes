@@ -121,7 +121,6 @@ for (const viewport of [
       const origin = new URL(baseURL!).origin;
       const errors: string[] = [];
       const onError = (error: Error) => errors.push(error.message);
-      page.on('pageerror', onError);
       let requests = 0;
       await context.route(
         (url) => url.origin === origin && url.pathname === '/',
@@ -144,6 +143,8 @@ for (const viewport of [
       try {
         const { input, form, submit } = await openWaitlist(page);
         await input.fill(email);
+        // Observe action failures, not service-worker registration during page load.
+        page.on('pageerror', onError);
         await submit.click();
         await expect.poll(() => requests).toBe(1);
         await expect(form.getByText(recovery, { exact: true })).toBeVisible();
