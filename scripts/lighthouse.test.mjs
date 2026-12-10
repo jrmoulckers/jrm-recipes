@@ -143,6 +143,9 @@ describe('private Lighthouse runner', () => {
     for (const failing of ['audit', 'save']) {
       const { dependencies, chrome, server } = harness();
       dependencies[failing].mockRejectedValue(new Error(`${failing} failed`));
+      if (failing === 'save') {
+        dependencies.save.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+      }
       await expect(runLighthouse(config, dependencies)).rejects.toThrow(`${failing} failed`);
       expect(chrome.kill).toHaveBeenCalledOnce();
       expect(dependencies.stop).toHaveBeenCalledWith(server);

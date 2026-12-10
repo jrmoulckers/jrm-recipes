@@ -16,7 +16,9 @@ const startupLogLimit = 16384;
 
 async function chromeVersion(executable) {
   const { stdout } = await execute(executable, ['--version'], { maxBuffer: 4096 });
-  const version = stdout.match(/\b(?:Google Chrome(?: for Testing)?|Chromium) \d+(?:\.\d+){3}\b/)?.[0];
+  const version = stdout.match(
+    /\b(?:Google Chrome(?: for Testing)?|Chromium) \d+(?:\.\d+){3}\b/,
+  )?.[0];
   if (!version) throw new Error('Unrecognized Chrome version output');
   return version;
 }
