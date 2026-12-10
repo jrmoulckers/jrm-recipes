@@ -49,6 +49,8 @@ export function authorConfirmedDietaryAssessmentViews(
  * Signed-in callers receive only their authorized personal/profile rows in
  * addition to canonical facts. Anonymous callers receive the public projection
  * without ingredient-level evidence identifiers.
+ * Cards missing from the enrichment lookup are omitted, not given empty dietary
+ * data. Single-resource callers must retain the rejecting missing-recipe policy.
  */
 export async function attachCardDietaryData<
   T extends { id: string; dietaryFlags?: readonly string[] | null },
@@ -56,6 +58,7 @@ export async function attachCardDietaryData<
   rows: T[],
   actorId: string | null = null,
   authorization: DietaryAssessmentReadAuthorization = {},
+  missingRecipes: 'reject' | 'omit' = 'omit',
 ): Promise<(T & { dietary: CardDietaryData })[]> {
   if (rows.length === 0) return [];
   if (!isDbConfigured()) {
@@ -70,7 +73,7 @@ export async function attachCardDietaryData<
 
   const recipeIds = [...new Set(rows.map((row) => row.id))];
   const [batch, declarationRows] = await Promise.all([
-    loadDietaryAssessmentReadBatch(recipeIds, actorId, authorization),
+    loadDietaryAssessmentReadBatch(recipeIds, actorId, authorization, missingRecipes),
     db.query.recipes.findMany({
       where: inArray(recipes.id, recipeIds),
       columns: { id: true, dietaryFlags: true },
@@ -155,7 +158,8 @@ export async function attachCardDietaryData<
     declarationRows.map((row) => [row.id, row.dietaryFlags] as const),
   );
 
-  return rows.map((row) => {
+  const existingRows = rows.filter((row) => !batch.missingRecipeIds.has(row.id));
+  return existingRows.map((row) => {
     const ingredients = ingredientsByRecipe.get(row.id) ?? [];
     const persisted = (assessmentsByRecipe.get(row.id) ?? []).map((assessment) =>
       actorId == null ? { ...assessment, attentionIngredients: [] } : assessment,
@@ -226,7 +230,7 @@ export async function listAuthorizedRecipeDietaryAssessmentViews(
   recipeId: string,
   shareToken?: string | null,
 ): Promise<DietaryAssessmentView[]> {
-  const [recipe] = await attachCardDietaryData([{ id: recipeId }], null, { shareToken });
+  const [recipe] = await attachCardDietaryData([{ id: recipeId }], null, { shareToken }, 'reject');
   return selectEffectiveViews(recipe?.dietary.assessments ?? []);
 }
 
@@ -236,6 +240,6 @@ export async function listRecipeDietaryAssessmentViews(
   actorId: string,
 ): Promise<DietaryAssessmentView[]> {
   if (!isDbConfigured()) return [];
-  const [recipe] = await attachCardDietaryData([{ id: recipeId }], actorId);
+  const [recipe] = await attachCardDietaryData([{ id: recipeId }], actorId, {}, 'reject');
   return selectEffectiveViews(recipe?.dietary.assessments ?? []);
 }

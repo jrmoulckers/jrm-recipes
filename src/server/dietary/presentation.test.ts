@@ -54,6 +54,7 @@ const dietaryIngredients = [
 
 function mockAssessmentRows(rows: unknown[]) {
   loadReadBatch.mockResolvedValue({
+    missingRecipeIds: new Set<string>(),
     ingredientsByRecipeId: new Map([['recipe_1', dietaryIngredients]]),
     assessmentsByRecipeId: new Map([['recipe_1', rows]]),
   });
@@ -97,7 +98,7 @@ describe('listRecipeDietaryAssessmentViews', () => {
         attentionIngredients: [{ ingredientId: 'ingredient_1', name: 'milk', kind: 'conflict' }],
       }),
     ]);
-    expect(loadReadBatch).toHaveBeenCalledWith(['recipe_1'], 'user_1', {});
+    expect(loadReadBatch).toHaveBeenCalledWith(['recipe_1'], 'user_1', {}, 'reject');
   });
 });
 
@@ -251,8 +252,11 @@ describe('attachCardDietaryData', () => {
         verdict: 'conflicts',
       }),
     ]);
-    expect(loadReadBatch).toHaveBeenCalledWith(['recipe_1'], null, {
-      shareToken: 'share-token',
-    });
+    expect(loadReadBatch).toHaveBeenCalledWith(
+      ['recipe_1'],
+      null,
+      { shareToken: 'share-token' },
+      'reject',
+    );
   });
 });
