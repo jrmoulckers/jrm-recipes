@@ -2,10 +2,10 @@ import { expect, test } from '@playwright/test';
 import { createTranslator } from 'next-intl';
 
 import { LOCALE_COOKIE } from '../../src/config/i18n';
-import enMessages from '../../src/messages/en.json';
-import esMessages from '../../src/messages/es.json';
-import deMessages from '../../src/messages/de.json';
-import arMessages from '../../src/messages/ar.json';
+import enMessages from '../../src/messages/en.json' with { type: 'json' };
+import esMessages from '../../src/messages/es.json' with { type: 'json' };
+import deMessages from '../../src/messages/de.json' with { type: 'json' };
+import arMessages from '../../src/messages/ar.json' with { type: 'json' };
 import { gotoSeededRecipe } from './recipe-paths';
 
 const catalogs = [
