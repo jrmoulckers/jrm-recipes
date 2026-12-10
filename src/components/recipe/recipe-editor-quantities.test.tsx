@@ -230,6 +230,7 @@ describe('RecipeEditor ingredient quantity correction (#1220)', () => {
     renderEditor('create', initial);
     const input = screen.getAllByRole('textbox', { name: 'Quantity' })[0]!;
     fireEvent.change(input, { target: { value: '1..2' } });
+    const inputId = input.id;
     const errorId = input.getAttribute('aria-describedby');
 
     await user.click(
@@ -242,10 +243,16 @@ describe('RecipeEditor ingredient quantity correction (#1220)', () => {
     const quantities = screen.getAllByRole('textbox', { name: 'Quantity' });
     expect(quantities[0]).toHaveValue('0');
     expect(quantities[0]).not.toHaveAttribute('aria-invalid');
-    expect(quantities[1]).toBe(input);
-    expect(input).toHaveValue('1..2');
-    expect(input).toHaveAttribute('aria-describedby', errorId);
-    expect(input).toHaveAccessibleDescription(en.recipeEditor.validation.quantity);
+    const movedInput = quantities[1]!;
+    expect(screen.getAllByRole('textbox', { name: 'Ingredient' })[1]).toHaveValue(
+      'Bug loop flour control',
+    );
+    expect(movedInput).toHaveAttribute('id', inputId);
+    expect(movedInput).toHaveValue('1..2');
+    expect(movedInput).toHaveAttribute('aria-invalid', 'true');
+    expect(movedInput).toHaveAttribute('aria-describedby', errorId);
+    expect(movedInput).toHaveAccessibleDescription(en.recipeEditor.validation.quantity);
+    await waitFor(() => expect(movedInput).toHaveFocus());
   }, 15_000);
 
   it('does not silently discard malformed quantities on an unnamed draft row', async () => {
