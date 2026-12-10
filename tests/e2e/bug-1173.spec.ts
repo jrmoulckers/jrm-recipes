@@ -178,7 +178,7 @@ for (const width of [390, 1194]) {
         observations: ReturnType<typeof observeMoreHitState>[];
       }[] = [];
       let activeIncrement = 0;
-      let phase = 'scrollIntoViewIfNeeded';
+      let phase = 'center target in scroll containers';
       const retainPreparation = async (outcome: 'passed' | 'failed') => {
         await testInfo.attach('more-preparation-hit-state', {
           body: Buffer.from(
@@ -207,9 +207,11 @@ for (const width of [390, 1194]) {
           const samples: (typeof preparationSamples)[number] = { increment, observations: [] };
           preparationSamples.push(samples);
           activeIncrement = increment;
-          phase = 'scrollIntoViewIfNeeded';
-          // Metric and the preceding click can leave smooth scrolling in flight.
-          await more.scrollIntoViewIfNeeded();
+          phase = 'center target in scroll containers';
+          // Nearest-only scrolling can leave a viewport-contained target under the sticky header.
+          await more.evaluate((element) =>
+            element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' }),
+          );
           phase = 'full viewport assertion';
           await expect(more).toBeInViewport({ ratio: 1 });
           phase = 'unobscured hit predicate';
