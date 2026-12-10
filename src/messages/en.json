@@ -3666,6 +3666,7 @@
       "emailLabel": "Email address",
       "emailPlaceholder": "you@example.com",
       "joining": "Joining…",
+      "requestFailed": "We couldn't complete your request. Please try again.",
       "submit": "Get early access"
     }
   },
