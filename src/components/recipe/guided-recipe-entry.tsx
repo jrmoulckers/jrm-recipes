@@ -21,7 +21,7 @@ import {
   toGuidedRecipeInput,
 } from '~/lib/guided-recipe';
 import { recipeDetailPath } from '~/lib/recipe-path';
-import { type DraftIssue, useAutosaveDraft } from '~/lib/use-autosave-draft';
+import { type DraftContext, type DraftIssue, useAutosaveDraft } from '~/lib/use-autosave-draft';
 import { createRecipeAction } from '~/server/recipes/actions';
 
 const RecipePreview = dynamic(
@@ -87,8 +87,11 @@ export function GuidedRecipeEntry({ draftOwnerId }: { draftOwnerId?: string }) {
     [t],
   );
 
+  const draftContext: DraftContext | null = draftOwnerId
+    ? { userId: draftOwnerId, mode: 'guided-create' }
+    : null;
   const draft = useAutosaveDraft<GuidedRecipeDraft>({
-    context: draftOwnerId ? { userId: draftOwnerId, mode: 'guided-create' } : null,
+    context: draftContext,
     snapshot: draftValue,
     dirty: draftDirty,
     onIssue: onDraftIssue,
@@ -233,7 +236,9 @@ export function GuidedRecipeEntry({ draftOwnerId }: { draftOwnerId?: string }) {
       <header>
         <p className="text-sm font-semibold text-primary">{t('eyebrow')}</p>
         <h1 className="font-display text-3xl font-bold tracking-tight">{t('heading')}</h1>
-        <p className="mt-2 text-muted-foreground">{t('description')}</p>
+        <p className="mt-2 text-muted-foreground">
+          {t(draftContext ? 'description' : 'descriptionWithoutDraft')}
+        </p>
       </header>
 
       <nav aria-label={t('progress.aria')}>
