@@ -967,6 +967,7 @@
       "linkEnabled": "Teilen-Link aktiviert",
       "linkCopied": "Rezept-Link kopiert",
       "copyError": "Der Link konnte nicht kopiert werden",
+      "shareError": "Das Rezept konnte nicht geteilt werden. Öffne Teilen und wähle Link kopieren, um es anders zu teilen.",
       "personalizedCopied": "Personalisierter Link kopiert. Bereit zum Verschenken"
     },
     "personalize": {

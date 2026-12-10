@@ -182,8 +182,16 @@ export function ShareButton({
         return;
       }
       await copyLink();
-    } catch {
-      // Share sheet dismissed. Nothing to do.
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'name' in error &&
+        error.name === 'AbortError'
+      ) {
+        return;
+      }
+      toast.error(t('toast.shareError'));
     }
   }
 
