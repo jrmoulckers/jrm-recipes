@@ -61,6 +61,9 @@ export function CommandMenu() {
   const [query, setQuery] = React.useState('');
   const [results, setResults] = React.useState<CommandRecipeResult[]>([]);
   const [loading, setLoading] = React.useState(false);
+  const [unavailable, setUnavailable] = React.useState(false);
+  const [retryAttempt, setRetryAttempt] = React.useState(0);
+  const inputRef = React.useRef<HTMLInputElement>(null);
   const [activeIndex, setActiveIndex] = React.useState(0);
   const [isMac, setIsMac] = React.useState(false);
 
@@ -87,16 +90,17 @@ export function CommandMenu() {
       setQuery('');
       setResults([]);
       setLoading(false);
+      setUnavailable(false);
       setActiveIndex(0);
     }
   }, [open]);
 
-  // Debounced live recipe search. A per-request id guards against out-of-order
-  // responses overwriting a newer query's results.
+  // Guard every completion, including providers that finish after cancellation.
   React.useEffect(() => {
     if (!open) return;
+    setResults([]);
+    setUnavailable(false);
     if (trimmed.length < MIN_QUERY_LENGTH) {
-      setResults([]);
       setLoading(false);
       return;
     }
@@ -106,23 +110,27 @@ export function CommandMenu() {
       fetch(`/api/recipes/search?q=${encodeURIComponent(trimmed)}`, {
         signal: controller.signal,
       })
-        .then((res) => (res.ok ? res.json() : { items: [] }))
+        .then((res) => {
+          if (!res.ok) throw new Error(`Recipe search failed: HTTP ${res.status}`);
+          return res.json();
+        })
         .then((data: { items?: CommandRecipeResult[] }) => {
-          setResults(data.items ?? []);
+          if (controller.signal.aborted) return;
+          if (!Array.isArray(data.items)) throw new Error('Invalid recipe search response');
+          setResults(data.items);
           setLoading(false);
         })
-        .catch((error: unknown) => {
-          if ((error as { name?: string }).name !== 'AbortError') {
-            setResults([]);
-            setLoading(false);
-          }
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setUnavailable(true);
+          setLoading(false);
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => {
       controller.abort();
       window.clearTimeout(handle);
     };
-  }, [open, trimmed]);
+  }, [open, trimmed, retryAttempt]);
 
   const navItems = React.useMemo(
     () =>
@@ -217,6 +225,7 @@ export function CommandMenu() {
   const showEmpty =
     trimmed.length >= MIN_QUERY_LENGTH &&
     !loading &&
+    !unavailable &&
     navMatches.length === 0 &&
     results.length === 0;
 
@@ -257,6 +266,7 @@ export function CommandMenu() {
             <div className="flex items-center gap-2 border-b border-border px-4">
               <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <input
+                ref={inputRef}
                 type="text"
                 role="combobox"
                 aria-expanded
@@ -321,6 +331,23 @@ export function CommandMenu() {
                       );
                     })}
                   </ul>
+                  <div className={unavailable ? 'border-t border-border px-4 py-3' : undefined}>
+                    <p role="status" className="text-sm text-muted-foreground">
+                      {unavailable ? t('unavailable') : ''}
+                    </p>
+                    {unavailable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRetryAttempt((attempt) => attempt + 1);
+                          inputRef.current?.focus();
+                        }}
+                        className="mt-2 inline-flex min-h-11 items-center rounded-md px-3 text-sm font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                      >
+                        {t('retry')}
+                      </button>
+                    )}
+                  </div>
                 </li>
               )}
 

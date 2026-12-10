@@ -96,3 +96,66 @@ test('bug #1177: successful empty response preserves search-all keyboard handoff
     await page.unroute(searchRoute);
   }
 });
+
+for (const copy of [
+  {
+    locale: 'de',
+    trigger: 'Rezepte und Seiten suchen',
+    unavailable: 'Die Rezeptsuche ist nicht verfügbar. Versuche es erneut.',
+    retry: 'Erneut versuchen',
+    empty: 'Keine Ergebnisse für „Carbonara“',
+  },
+  {
+    locale: 'es',
+    trigger: 'Buscar recetas y páginas',
+    unavailable: 'La búsqueda de recetas no está disponible. Inténtalo de nuevo.',
+    retry: 'Reintentar',
+    empty: 'Sin resultados para «Carbonara»',
+  },
+  {
+    locale: 'ar',
+    trigger: 'ابحث في الوصفات والصفحات',
+    unavailable: 'البحث عن الوصفات غير متاح. حاول مرة أخرى.',
+    retry: 'أعد المحاولة',
+    empty: 'لا نتائج لـ »Carbonara«',
+  },
+] as const) {
+  test(`bug #1177: ${copy.locale} localizes unavailable feedback and recovery on mobile`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([
+      { name: 'NEXT_LOCALE', value: copy.locale, url: new URL('/', baseURL).href },
+    ]);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveAttribute('lang', copy.locale);
+    if (copy.locale === 'ar') await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    const searchRoute = `${baseURL}/api/recipes/search?*`;
+    let requests = 0;
+    await page.route(searchRoute, async (route) => {
+      requests += 1;
+      if (requests === 1) await route.fulfill({ status: 503, body: '' });
+      else await route.fulfill({ json: { items: [] } });
+    });
+    try {
+      await page.getByRole('button', { name: copy.trigger }).click();
+      const dialog = page.getByRole('dialog');
+      const input = dialog.getByRole('combobox');
+      await input.fill('Carbonara');
+      await expect(dialog.getByRole('status')).toHaveText(copy.unavailable);
+      await expect(dialog.getByText('Recipe search is unavailable. Try again.')).toHaveCount(0);
+      const retry = dialog.getByRole('button', { name: copy.retry });
+      await expect(retry).toBeInViewport();
+      await retry.click();
+      await expect(dialog.getByText(copy.empty)).toBeVisible();
+      await expect(dialog.getByRole('status')).toBeEmpty();
+      await expect(input).toHaveValue('Carbonara');
+      await expect(input).toBeFocused();
+      expect(requests).toBe(2);
+    } finally {
+      await page.unroute(searchRoute);
+    }
+  });
+}
