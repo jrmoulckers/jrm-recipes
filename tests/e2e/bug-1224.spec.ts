@@ -19,7 +19,9 @@ for (const locale of SUPPORTED_LOCALES) {
     test.setTimeout(60_000);
     expect(baseURL).toBeDefined();
     expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(baseURL!).hostname);
-    await context.addCookies([{ name: LOCALE_COOKIE, value: locale, url: new URL(baseURL!).origin }]);
+    await context.addCookies([
+      { name: LOCALE_COOKIE, value: locale, url: new URL(baseURL!).origin },
+    ]);
     // Pin the full editor locally; the parent owns proof of the original production journey.
     await page.goto('/recipes/new?flow=full');
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
@@ -31,9 +33,9 @@ for (const locale of SUPPORTED_LOCALES) {
     const edit = page.getByRole('button', { name: copy.recipeEditor.edit, exact: true });
     const feedback = page.locator('#recipe-field-servings-error');
     const previewNotice = page.getByText(copy.recipePreview.notice, { exact: true });
-    await page
-      .getByLabel(copy.recipeEditor.fields.servingsNoun, { exact: true })
-      .fill('portions-1224');
+    const servingsNoun = page.locator('#recipe-field-servingsNoun');
+    await expect(servingsNoun).toHaveAccessibleName(copy.recipeEditor.fields.servingsNoun);
+    await servingsNoun.fill('portions-1224');
 
     for (const raw of ['0', '1.5', '1001', '-1', 'nope', 'NaN', 'Infinity', '1e309']) {
       await test.step(`reject ${raw} without rounding or erasing the draft`, async () => {
