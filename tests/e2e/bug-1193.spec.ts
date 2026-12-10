@@ -32,13 +32,11 @@ for (const locale of ['en', 'es'] as const) {
       expect(titleId).toBeTruthy();
       await expect(dialog).toHaveAttribute('aria-labelledby', titleId!);
       await expect(dialog).not.toHaveAttribute('aria-modal', 'true');
-      expect(
-        await title.evaluate(
-          (element) =>
-            document.getElementById(element.id) === element &&
-            [...document.querySelectorAll('[id]')].filter(({ id }) => id === element.id).length === 1,
-        ),
-      ).toBe(true);
+      const uniqueTitle = await title.evaluate((element) => {
+        const matches = [...document.querySelectorAll('[id]')].filter(({ id }) => id === element.id);
+        return document.getElementById(element.id) === element && matches.length === 1;
+      });
+      expect(uniqueTitle).toBe(true);
       titleIds.push(titleId!);
       await expect(
         dialog.getByRole('group', {
@@ -76,12 +74,8 @@ for (const locale of ['en', 'es'] as const) {
     await triggers[0]!.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog')).toHaveCount(1);
-    await expect(
-      page.getByRole('dialog').getByText(
-        locale === 'en' ? 'Out of garlic?' : '¿Te quedaste sin garlic?',
-        { exact: true },
-      ),
-    ).toBeVisible();
+    const initialTitle = locale === 'en' ? 'Out of garlic?' : '¿Te quedaste sin garlic?';
+    await expect(page.getByRole('dialog').getByText(initialTitle, { exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
@@ -116,13 +110,11 @@ for (const locale of ['en', 'es'] as const) {
       const titleId = await title.getAttribute('id');
       expect(titleId).toBeTruthy();
       await expect(dialog).toHaveAttribute('aria-labelledby', titleId!);
-      expect(
-        await title.evaluate(
-          (element) =>
-            document.getElementById(element.id) === element &&
-            [...document.querySelectorAll('[id]')].filter(({ id }) => id === element.id).length === 1,
-        ),
-      ).toBe(true);
+      const uniqueTitle = await title.evaluate((element) => {
+        const matches = [...document.querySelectorAll('[id]')].filter(({ id }) => id === element.id);
+        return document.getElementById(element.id) === element && matches.length === 1;
+      });
+      expect(uniqueTitle).toBe(true);
       dialogIds.push(dialogId!);
       titleIds.push(titleId!);
     }
