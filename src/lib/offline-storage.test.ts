@@ -48,20 +48,76 @@ describe('clearAppCaches', () => {
     const del = vi.fn(async (name: string) => name === APP_RUNTIME_CACHE_NAMES[0]);
     const removed = await clearAppCaches({ delete: del });
     expect(del).toHaveBeenCalledTimes(APP_RUNTIME_CACHE_NAMES.length);
-    expect(removed).toBe(1);
+    expect(removed).toEqual({ supported: true, removed: 1, absent: 1, failures: [] });
+    expect(del.mock.calls.map(([name]) => name)).toEqual(APP_RUNTIME_CACHE_NAMES);
   });
 
   it('targets only the recipe page + image caches, not the precache', () => {
     expect(APP_RUNTIME_CACHE_NAMES).toEqual(['heirloom-recipes', 'heirloom-recipe-images']);
   });
 
-  it('returns 0 when the Cache Storage API is unavailable', async () => {
-    expect(await clearAppCaches(undefined)).toBe(0);
+  it('reports when the Cache Storage API is unavailable', async () => {
+    expect(await clearAppCaches(undefined)).toEqual({ supported: false });
   });
 
-  it('swallows per-cache delete errors', async () => {
-    const del = vi.fn().mockRejectedValue(new Error('locked'));
-    expect(await clearAppCaches({ delete: del })).toBe(0);
+  it('preserves every rejected deletion instead of treating it as absent', async () => {
+    const error = new Error('locked');
+    const del = vi.fn().mockRejectedValue(error);
+    expect(await clearAppCaches({ delete: del })).toEqual({
+      supported: true,
+      removed: 0,
+      absent: 0,
+      failures: APP_RUNTIME_CACHE_NAMES.map((name) => ({ name, error })),
+    });
+    expect(del).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports partial deletion and still attempts every allowed cache', async () => {
+    const error = new Error('locked');
+    const del = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(true);
+    expect(await clearAppCaches({ delete: del })).toEqual({
+      supported: true,
+      removed: 1,
+      absent: 0,
+      failures: [{ name: APP_RUNTIME_CACHE_NAMES[0], error }],
+    });
+    expect(del).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps legitimately absent caches distinct from failures', async () => {
+    const del = vi.fn().mockResolvedValue(false);
+    expect(await clearAppCaches({ delete: del })).toEqual({
+      supported: true,
+      removed: 0,
+      absent: 2,
+      failures: [],
+    });
+  });
+
+  it('reports a fully successful deletion', async () => {
+    const del = vi.fn().mockResolvedValue(true);
+    expect(await clearAppCaches({ delete: del })).toEqual({
+      supported: true,
+      removed: 2,
+      absent: 0,
+      failures: [],
+    });
+    expect(del.mock.calls.map(([name]) => name)).toEqual(APP_RUNTIME_CACHE_NAMES);
+  });
+
+  it('reports synchronous deletion errors without skipping another cache', async () => {
+    const error = new Error('blocked');
+    const del = vi.fn((name: string) => {
+      if (name === APP_RUNTIME_CACHE_NAMES[0]) throw error;
+      return Promise.resolve(false);
+    });
+    expect(await clearAppCaches({ delete: del })).toEqual({
+      supported: true,
+      removed: 0,
+      absent: 1,
+      failures: [{ name: APP_RUNTIME_CACHE_NAMES[0], error }],
+    });
+    expect(del).toHaveBeenCalledTimes(2);
   });
 });
 

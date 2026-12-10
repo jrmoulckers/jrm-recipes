@@ -489,7 +489,11 @@
       "unavailable": "El uso de almacenamiento no está disponible en este dispositivo, pero aún puedes borrar las recetas y fotos en caché abajo.",
       "clear": "Borrar recetas e imágenes en caché",
       "clearing": "Borrando…",
-      "cleared": "Caché sin conexión borrada. Las recetas se reconstruyen a medida que navegas."
+      "cleared": "Caché sin conexión borrada. Las recetas se reconstruyen a medida que navegas.",
+      "clearFailed": "No se pudo borrar la caché sin conexión. Inténtalo de nuevo.",
+      "clearPartial": "No se pudieron borrar algunas recetas o imágenes en caché. Inténtalo de nuevo para borrar el resto.",
+      "clearUnavailable": "Este navegador no puede acceder a las cachés sin conexión ahora. Inténtalo de nuevo.",
+      "retryClear": "Volver a borrar recetas e imágenes en caché"
     },
     "manifest": {
       "screenshotWide": "Explora el recetario de tu familia",
