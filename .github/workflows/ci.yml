@@ -270,7 +270,7 @@ jobs:
       registry-url: https://npm.pkg.github.com
       registry-scope: '@jrmoulckers'
       typecheck-command: pnpm typecheck
-      test-command: pnpm test:bug
+      test-command: pnpm test:bug && pnpm copy:check
       build-command: pnpm ci:build
       build-env-json: '{"SKIP_ENV_VALIDATION":"1","NEXT_PUBLIC_APP_URL":"http://localhost:3000","NEXT_PUBLIC_DEV_AUTH_BYPASS":"1"}'
       artifact-name: next-build
@@ -454,6 +454,8 @@ jobs:
       # and set in this job alone, so the second identity is unreachable
       # everywhere else, including every Vercel deployment (#783).
       E2E_IDENTITY_SELECTOR: '1'
+      # Discovery and execution share this job's owned temporary DB/server.
+      E2E_DISPOSABLE_DATABASE: '1'
 
     steps:
       - name: Checkout
@@ -524,6 +526,22 @@ jobs:
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
 
+      - name: Collect full Playwright discovery
+        run: |
+          set -euo pipefail
+          inventory=ci-artifact/playwright-discovery.pending.json
+          pnpm exec playwright test --list --reporter=json > "$inventory"
+          node --input-type=module - "$inventory" <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { collectTests } from './scripts/check-e2e-skips.mjs';
+
+          const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const tests = collectTests(report);
+          if (tests.length === 0) throw new Error('Playwright discovery contained no tests.');
+          console.log(`Collected ${tests.length} configured browser tests.`);
+          NODE
+          mv "$inventory" ci-artifact/playwright-discovery.json
+
       - name: E2E tests
         run: pnpm test:e2e:bug
         env:
@@ -536,6 +554,15 @@ jobs:
       - name: Check E2E skips
         if: always()
         run: pnpm check:e2e-skips
+
+      # The HTML reporter replaces its output directory, so retain discovery
+      # only after the test run has finished writing the existing report.
+      - name: Retain Playwright discovery
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p playwright-report
+          cp ci-artifact/playwright-discovery.json playwright-report/discovery.json
 
       - name: Upload Playwright report
         if: always()

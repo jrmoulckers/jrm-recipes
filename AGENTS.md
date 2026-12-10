@@ -239,7 +239,9 @@ deliberately introduced in a future issue.
 ## Package manager and validation
 
 Use Node.js 24.15.0 or newer and the repository-pinned `pnpm@10.6.1`. Do not generate npm or Yarn
-lockfiles. Before every push, run the complete local gate:
+lockfiles. The default is the complete local gate before every push. When the user explicitly
+permits complete GitHub-side validation, the CI-first option below changes its venue and ordering,
+not its coverage or any mandatory human gate:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -257,6 +259,35 @@ pnpm check:bundle
 `pnpm check:bundle` performs the production Next.js build and enforces `bundle-budgets.json`.
 GitHub CI additionally runs fresh-Postgres migration idempotence, Playwright E2E, and Lighthouse
 against `lighthouserc.cjs`.
+
+### CI-first verification
+
+When explicitly permitted by the user, a coordinator may select complete CI-first verification
+for an issue-linked, review-only feature branch. Its push and PR may precede the full local run;
+technical readiness still requires the complete gate above through the
+[repository workflow](.github/workflows/ci.yml) at the exact final head. The workflow must include
+the entire `copy:check` chain and fail on flaky browser outcomes. This option does not opt into
+the separately bounded bug fast lane.
+
+Retain meaningful original-red/fixed-green proof locally when available. Otherwise, separate
+counterfactual and fixed commits may obtain that proof in CI before readiness: the red must name
+the intended failing assertion, not a missing module, invalid environment, or runner failure.
+Preserve first failures; CI retains failed-attempt traces, including attempt zero.
+Reconcile the intended test inventory with the raw final report's
+membership and first-attempt results; an aggregate green or an older head is not sufficient.
+Resolve every skipped/neutral job against its actual precondition rather than treating it as a pass.
+Keep unit, build, and E2E environments scoped as in the workflow.
+
+CI-first does not release a personal source/publication hold, authorize another owner's PR
+operation, or grant access to external stores, credentials, settings, or production. Ordinary
+coordinator-owned resource leases may be reassigned; direct-human approval requirements remain.
+Held prerequisite changes must not reach the default branch through an alternate carrier.
+
+A nonrequired Vercel account/quota failure is not a PR correctness gate when the complete
+independent validation passes. Actual product build/runtime faults and release-configuration
+prerequisites still need disposition; do not retry Vercel, change settings, or spoof a status to
+make it green. Deployment and live acceptance remain governed by the
+[reported-bug contract](docs/bug-loop.md#agent-execution-contract), not by CI-first readiness.
 
 ### Formatting
 
