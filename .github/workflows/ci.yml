@@ -639,6 +639,48 @@ jobs:
       - name: Seed demo data
         run: pnpm db:seed
 
+      - name: Verify safe Chrome launch-failure retention through the CLI
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { spawnSync } from 'node:child_process';
+          import { writeFileSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
+          import { resolve } from 'node:path';
+          const executable = resolve('.lighthouse-chrome-probe.mjs');
+          const canary = 'private-startup-canary-must-not-leave-stderr';
+          writeFileSync(executable, `#!/usr/bin/env node
+          import { writeSync } from 'node:fs';
+          if (process.argv.includes('--version')) console.log('Chromium 0.0.0.0');
+          else writeSync(2, 'Missing X server ${canary}\\n' + 'x'.repeat(20000) + 'error while loading shared libraries');
+          `, { mode: 0o700 });
+          try {
+            const result = spawnSync(process.execPath, ['scripts/lighthouse.mjs'], {
+              env: { ...process.env, CHROME_PATH: executable },
+              encoding: 'utf8',
+              maxBuffer: 1024 * 1024,
+            });
+            assert.ifError(result.error);
+            assert.equal(result.signal, null, 'probe must finish normally');
+            assert.notEqual(result.status, 0, 'launch failure must remain nonzero');
+            assert.match(result.stderr, /waiting for dynamic debugging port in chrome-err.log/);
+            const raw = readFileSync('.lighthouseci/chrome-startup.json', 'utf8');
+            const diagnostic = JSON.parse(raw);
+            assert.equal(diagnostic.stage, 'launch-failed', 'CLI must retain the failed launch');
+            assert.equal(diagnostic.executable, executable);
+            assert.equal(diagnostic.version, 'Chromium 0.0.0.0');
+            assert.equal(diagnostic.stderr.status, 'read');
+            assert.equal(diagnostic.stderr.bytesRead, 16384);
+            assert.equal(diagnostic.stderr.truncated, true);
+            assert.deepEqual(diagnostic.stderr.signals, ['missingDisplay']);
+            assert.ok(!raw.includes(canary), 'raw stderr must not leave the profile');
+            renameSync('.lighthouseci/chrome-startup.json', '.lighthouseci/chrome-startup-probe.json');
+            writeFileSync('.lighthouseci/not-a-report.txt', 'upload-selection-canary');
+            console.log('CLI launch failure propagated; bounded allowlisted diagnostics retained without raw stderr.');
+          } finally {
+            unlinkSync(executable);
+          }
+          NODE
+
       - name: Lighthouse
         run: pnpm lhci
 
@@ -647,8 +689,14 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: lighthouse-reports
-          path: .lighthouseci
-          if-no-files-found: ignore
+          path: |
+            .lighthouseci/*.report.html
+            .lighthouseci/*.report.json
+            .lighthouseci/chrome-startup.json
+            .lighthouseci/chrome-startup-probe.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
 
   # One check that summarises every gate above (#672). Two reasons it exists:
   #
