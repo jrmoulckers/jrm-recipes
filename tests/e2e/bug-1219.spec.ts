@@ -1,5 +1,6 @@
 import { createId } from '@paralleldrive/cuid2';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import playwrightPackage from '@playwright/test/package.json' with { type: 'json' };
 import postgres from 'postgres';
 
 import enMessages from '../../src/messages/en.json' with { type: 'json' };
@@ -59,12 +60,27 @@ async function expectOffline(page: Page, testInfo: TestInfo, phase: string): Pro
 }
 
 test.use({
+  channel: 'chrome',
   viewport: { width: 363, height: 1029 },
   deviceScaleFactor: 1.25,
   locale: 'en-US',
 });
 
-test.beforeEach(async ({ baseURL, context }) => {
+test.beforeEach(async ({ baseURL, browser, context }, testInfo) => {
+  const version = browser.version();
+  await testInfo.attach('browser-venue', {
+    body: JSON.stringify(
+      { driver: playwrightPackage.version, channel: 'chrome', browserVersion: version },
+      null,
+      2,
+    ),
+    contentType: 'application/json',
+  });
+  expect(version, 'Chrome must expose its effective numeric version').toMatch(/^\d+\./);
+  expect(
+    Number(version.split('.')[0]),
+    'offline-navigation pilot requires installed Chrome 155 or newer',
+  ).toBeGreaterThanOrEqual(155);
   if (!baseURL || !['localhost', '127.0.0.1'].includes(new URL(baseURL).hostname)) {
     throw new Error('The offline recovery regression requires the local E2E server.');
   }
