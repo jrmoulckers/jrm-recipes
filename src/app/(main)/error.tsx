@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useTranslations } from 'next-intl';
 
 import { ErrorState } from '~/components/layout/error-state';
 
@@ -17,6 +18,8 @@ export default function MainSegmentError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const t = useTranslations('errors.route');
+
   React.useEffect(() => {
     // Log for diagnostics without ever surfacing the message/stack in the UI.
     console.error(error);
@@ -26,7 +29,11 @@ export default function MainSegmentError({
     <ErrorState
       as="div"
       className="min-h-[60vh]"
-      description="A hiccup in the kitchen. We couldn't finish loading this section. You can try again, or head back home."
+      title={t('title')}
+      description={t('sectionDescription')}
+      retryLabel={t('retry')}
+      homeLabel={t('home')}
+      referenceLabel={t('reference')}
       digest={error.digest}
       onReset={reset}
     />
