@@ -71,7 +71,12 @@ describe('private Lighthouse runner', () => {
 
   it('collects nine audits using the desktop profile, writes both report formats, and cleans up', async () => {
     const { dependencies, chrome, server } = harness();
+    const listeners = process.listeners('SIGINT');
+    chrome.launch.mockImplementation(async () => {
+      expect(process.listeners('SIGINT')).toHaveLength(listeners.length + 1);
+    });
     await runLighthouse(config, dependencies);
+    expect(process.listeners('SIGINT')).toEqual(listeners);
     expect(dependencies.start).toHaveBeenCalledWith(config.collect);
     expect(dependencies.createChrome).toHaveBeenCalledWith({
       chromePath: 'selected-chrome',
@@ -183,9 +188,11 @@ describe('private Lighthouse runner', () => {
 
   it('retains failed-launch diagnostics before cleanup and propagates the original failure', async () => {
     const { dependencies, chrome, server } = harness();
+    const listeners = process.listeners('SIGINT');
     const failure = new Error('waiting for dynamic debugging port in chrome-err.log');
     chrome.launch.mockRejectedValue(failure);
     await expect(runLighthouse(config, dependencies)).rejects.toBe(failure);
+    expect(process.listeners('SIGINT')).toEqual(listeners);
     expect(dependencies.readStartupSignals).toHaveBeenCalledWith(chrome.userDataDir);
     const diagnostic = JSON.parse(dependencies.save.mock.calls.at(-1)[1]);
     expect(diagnostic).toMatchObject({

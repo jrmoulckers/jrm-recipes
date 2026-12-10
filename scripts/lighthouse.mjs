@@ -164,6 +164,13 @@ export async function runLighthouse(
   await makeDirectory(upload.outputDir, { recursive: true });
   const server = await start(collect);
   let chrome;
+  const interrupt = () => {
+    try {
+      chrome?.kill();
+    } finally {
+      process.exit(130);
+    }
+  };
   const startup = {
     node: process.version,
     platform: process.platform,
@@ -185,6 +192,8 @@ export async function runLighthouse(
       chromePath: startup.executable,
       chromeFlags: ['--headless=new', ...collect.settings.chromeFlags.split(/\s+/)],
     });
+    // The launch() convenience wrapper normally owns this signal cleanup.
+    process.once('SIGINT', interrupt);
     startup.stage = 'launching';
     await saveStartup();
     try {
@@ -233,6 +242,7 @@ export async function runLighthouse(
       checkBudgets(reports, assert.assertions, (message) => warn(`${url}: ${message}`));
     }
   } finally {
+    process.off('SIGINT', interrupt);
     try {
       if (chrome) await chrome.kill();
     } finally {
