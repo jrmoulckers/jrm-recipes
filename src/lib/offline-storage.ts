@@ -50,20 +50,42 @@ export async function estimateOfflineStorage(
   }
 }
 
+export type CacheClearResult =
+  | { supported: false }
+  | {
+      supported: true;
+      removed: number;
+      absent: number;
+      failures: { name: string; error: unknown }[];
+    };
+
 /**
- * Delete the app's runtime caches (recipe pages + images). Returns how many of
- * the named caches were actually present and removed. Safe when the Cache
- * Storage API is unavailable (returns 0) and when a cache doesn't exist.
+ * Delete only the named runtime caches, leaving the app shell intact. Report
+ * unavailable APIs and failed deletions separately from legitimately absent
+ * caches so callers can announce the outcome and offer recovery.
  */
 export async function clearAppCaches(
   cacheStorage: Pick<CacheStorage, 'delete'> | undefined,
   names: readonly string[] = APP_RUNTIME_CACHE_NAMES,
-): Promise<number> {
-  if (!cacheStorage?.delete) return 0;
+): Promise<CacheClearResult> {
+  if (!cacheStorage?.delete) return { supported: false };
   const results = await Promise.all(
-    names.map((name) => cacheStorage.delete(name).catch(() => false)),
+    names.map(async (name) => {
+      try {
+        return { name, removed: await cacheStorage.delete(name) };
+      } catch (error) {
+        return { name, error };
+      }
+    }),
   );
-  return results.filter(Boolean).length;
+  return {
+    supported: true,
+    removed: results.filter((result) => 'removed' in result && result.removed).length,
+    absent: results.filter((result) => 'removed' in result && result.removed === false).length,
+    failures: results.flatMap((result) =>
+      'error' in result ? [{ name: result.name, error: result.error }] : [],
+    ),
+  };
 }
 
 /**

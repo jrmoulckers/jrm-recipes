@@ -106,6 +106,7 @@ export function CookExperience({
   const firstStep = recipe.steps[0];
 
   const {
+    loaded,
     stepIndex,
     timers,
     activeTimers,
@@ -299,7 +300,10 @@ export function CookExperience({
 
   const stepHeadingRef = React.useRef<HTMLHeadingElement>(null);
   const hasNavigatedRef = React.useRef(false);
-  const [stepAnnouncement, setStepAnnouncement] = React.useState('');
+  const [stepAnnouncement, setStepAnnouncement] = React.useState<{
+    current: number;
+    total: number;
+  } | null>(null);
 
   // On step navigation (arrow keys, Prev/Next, or an overview jump) move focus
   // to the new step's heading and announce the new position politely. Without
@@ -308,14 +312,14 @@ export function CookExperience({
   // carries the instruction. The live region reinforces the position. Skips the
   // first mount (and any resumed-session restore) so focus isn't yanked on load.
   React.useEffect(() => {
-    if (totalSteps === 0) return;
+    if (!loaded || totalSteps === 0) return;
     if (!hasNavigatedRef.current) {
       hasNavigatedRef.current = true;
       return;
     }
     stepHeadingRef.current?.focus();
-    setStepAnnouncement(`Step ${stepIndex + 1} of ${totalSteps}`);
-  }, [stepIndex, totalSteps]);
+    setStepAnnouncement({ current: stepIndex + 1, total: totalSteps });
+  }, [loaded, stepIndex, totalSteps]);
 
   // Read-aloud (#436): speak the active step whenever it changes (or the moment
   // read-aloud is switched on). `speak` cancels any prior utterance, so rapid
@@ -443,7 +447,7 @@ export function CookExperience({
       )}
 
       <p className="sr-only" role="status" aria-live="polite">
-        {stepAnnouncement}
+        {stepAnnouncement && tCook('step.announcement', stepAnnouncement)}
       </p>
 
       <main className="mx-auto grid w-full max-w-7xl flex-1 gap-5 px-3 py-4 sm:px-5 sm:py-6 lg:grid-cols-[minmax(0,1fr)_22rem] short-landscape:grid-cols-[minmax(0,1fr)_16rem] short-landscape:gap-3 short-landscape:py-2">
@@ -1483,6 +1487,16 @@ function ActiveTimersPanel({
   );
 }
 
+type TimerDurationDraft = { text: string; value: number | null };
+
+// Listen on input, including invalid edits whose sanitized value is still empty.
+function readTimerDurationDraft(input: HTMLInputElement): TimerDurationDraft {
+  return {
+    text: input.value,
+    value: input.validity.valid ? (input.value === '' ? 0 : input.valueAsNumber) : null,
+  };
+}
+
 /**
  * Multiple labeled + ad-hoc timers (#392). Cooks can run several countdowns at
  * once: an extra timer for the current step, or a free-standing one they name
@@ -1517,15 +1531,12 @@ function CookTimersPanel({
 }) {
   const tTim = useTranslations('cook.timers');
   const [label, setLabel] = React.useState('');
-  const [minutes, setMinutes] = React.useState('');
-  const [seconds, setSeconds] = React.useState('');
+  const [minutes, setMinutes] = React.useState<TimerDurationDraft>({ text: '', value: 0 });
+  const [seconds, setSeconds] = React.useState<TimerDurationDraft>({ text: '', value: 0 });
 
-  const parsedMinutes = Number.parseInt(minutes, 10);
-  const parsedSeconds = Number.parseInt(seconds, 10);
   const totalSeconds =
-    (Number.isFinite(parsedMinutes) ? Math.max(0, parsedMinutes) : 0) * 60 +
-    (Number.isFinite(parsedSeconds) ? Math.max(0, parsedSeconds) : 0);
-  const canAdd = totalSeconds > 0;
+    minutes.value !== null && seconds.value !== null ? minutes.value * 60 + seconds.value : null;
+  const canAdd = totalSeconds !== null && totalSeconds > 0 && Number.isFinite(totalSeconds * 1000);
 
   const stepDefaultLabel = tTim('stepDefaultLabel', {
     number: currentStepNumber,
@@ -1533,19 +1544,19 @@ function CookTimersPanel({
 
   function reset() {
     setLabel('');
-    setMinutes('');
-    setSeconds('');
+    setMinutes({ text: '', value: 0 });
+    setSeconds({ text: '', value: 0 });
   }
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canAdd) return;
-    onAdd({
+    if (!canAdd || totalSeconds === null || !event.currentTarget.reportValidity()) return;
+    const id = onAdd({
       label: label.trim() || stepDefaultLabel,
       durationSeconds: totalSeconds,
       stepPosition: currentStep.position,
     });
-    reset();
+    if (id !== null) reset();
   }
 
   function addStepTimer() {
@@ -1674,8 +1685,8 @@ function CookTimersPanel({
               type="number"
               inputMode="numeric"
               min={0}
-              value={minutes}
-              onChange={(event) => setMinutes(event.target.value)}
+              value={minutes.text}
+              onInput={(event) => setMinutes(readTimerDurationDraft(event.currentTarget))}
               placeholder={tTim('minutesPlaceholder')}
               className={cn('w-full', largeTargets && 'h-12 text-base')}
             />
@@ -1691,8 +1702,8 @@ function CookTimersPanel({
               inputMode="numeric"
               min={0}
               max={59}
-              value={seconds}
-              onChange={(event) => setSeconds(event.target.value)}
+              value={seconds.text}
+              onInput={(event) => setSeconds(readTimerDurationDraft(event.currentTarget))}
               placeholder={tTim('secondsPlaceholder')}
               className={cn('w-full', largeTargets && 'h-12 text-base')}
             />

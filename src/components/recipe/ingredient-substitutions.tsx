@@ -200,6 +200,7 @@ export function IngredientSubstitutions({
   const rulesT = useTranslations('dietary.assessments');
   const panelT = useTranslations('ingredientsPanel');
   const router = useRouter();
+  const titleId = React.useId();
   const presetKey = (presetTags ?? []).join('|');
   const [selectedTags, setSelectedTags] = React.useState<DietaryTag[]>(presetTags ?? []);
   const [open, setOpen] = React.useState(false);
@@ -303,9 +304,12 @@ export function IngredientSubstitutions({
             <ArrowLeftRight className="size-3.5" />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="text-sm">
+        <PopoverContent align="start" className="text-sm" aria-labelledby={titleId}>
           <div className="mb-3 space-y-1.5">
-            <div className="flex items-center gap-1.5 font-display text-sm font-semibold">
+            <div
+              id={titleId}
+              className="flex items-center gap-1.5 font-display text-sm font-semibold"
+            >
               <ArrowLeftRight className="size-3.5 text-primary" />
               {t('outOf', { item: entry.name.toLowerCase() })}
             </div>

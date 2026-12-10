@@ -91,6 +91,7 @@ export function NutritionPanel({
   unresolved?: readonly UnresolvedLine[];
 }) {
   const t = useTranslations('nutritionPanel');
+  const nutrientName = useTranslations('recipeEditor.nutrition');
   const [basis, setBasis] = React.useState<Basis>('serving');
   const activeMemberId = useActiveMemberStore((s) => s.activeMemberId);
   const setActiveMemberId = useActiveMemberStore((s) => s.setActiveMemberId);
@@ -205,22 +206,25 @@ export function NutritionPanel({
       )}
 
       {flags.length > 0 && (
-        <ul aria-label={t('flagsAria')} className="mt-3 flex flex-wrap gap-1.5">
-          {flags.map((flag) => {
-            const style = LEVEL_STYLE[flag.level];
-            return (
-              <li key={flag.key}>
-                <Badge variant={style.variant}>
-                  {t('flag', {
-                    level: t(`level.${flag.level}`),
-                    nutrient: flag.label.toLowerCase(),
-                    percent: flag.percentDV,
-                  })}
-                </Badge>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="mt-3">
+          <p className="text-xs text-muted-foreground">{t('flagsAria')}</p>
+          <ul aria-label={t('flagsAria')} className="mt-1 flex flex-wrap gap-1.5">
+            {flags.map((flag) => {
+              const style = LEVEL_STYLE[flag.level];
+              return (
+                <li key={flag.key}>
+                  <Badge variant={style.variant}>
+                    {t('flag', {
+                      level: t(`level.${flag.level}`),
+                      nutrient: nutrientName(flag.key),
+                      percent: flag.percentDV,
+                    })}
+                  </Badge>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
 
       <dl className="mt-3 flex flex-col">
@@ -239,7 +243,7 @@ export function NutritionPanel({
                 row.key === 'calories' ? 'text-foreground' : 'text-muted-foreground',
               )}
             >
-              {row.label}
+              {nutrientName(row.key)}
             </dt>
             <dd className="text-sm tabular-nums">
               {formatNutrient(row.value, row.decimals)}

@@ -489,7 +489,11 @@
       "unavailable": "Die Speichernutzung ist auf diesem Gerät nicht verfügbar, aber du kannst zwischengespeicherte Rezepte und Fotos unten trotzdem löschen.",
       "clear": "Zwischengespeicherte Rezepte & Bilder löschen",
       "clearing": "Wird gelöscht…",
-      "cleared": "Offline-Cache gelöscht. Rezepte werden beim Stöbern neu aufgebaut."
+      "cleared": "Offline-Cache gelöscht. Rezepte werden beim Stöbern neu aufgebaut.",
+      "clearFailed": "Der Offline-Cache konnte nicht gelöscht werden. Versuche es erneut.",
+      "clearPartial": "Einige zwischengespeicherte Rezepte oder Bilder konnten nicht gelöscht werden. Versuche erneut, den Rest zu löschen.",
+      "clearUnavailable": "Dieser Browser kann gerade nicht auf Offline-Caches zugreifen. Versuche es erneut.",
+      "retryClear": "Zwischengespeicherte Rezepte & Bilder erneut löschen"
     },
     "manifest": {
       "screenshotWide": "Durchstöbere das Kochbuch deiner Familie",
@@ -578,6 +582,7 @@
     "eyebrow": "Rezept Schritt für Schritt",
     "heading": "Rezept hinzufügen",
     "description": "Lass dir Zeit. Dein Fortschritt wird auf diesem Gerät gespeichert.",
+    "descriptionWithoutDraft": "Solange du nicht angemeldet bist, wird dein Fortschritt nicht auf diesem Gerät gespeichert. Lass diesen Tab offen, um weiterzuarbeiten.",
     "planLimitTitle": "Du hast das Limit deines Tarifs erreicht",
     "toast": {
       "created": "Rezept erstellt"
@@ -1617,6 +1622,15 @@
     }
   },
   "errors": {
+    "route": {
+      "title": "Etwas ist schiefgelaufen",
+      "pageDescription": "Ein kleines Missgeschick in der Küche. Diese Seite konnte nicht vollständig geladen werden. Versuche es noch einmal oder kehre zur Startseite zurück.",
+      "sectionDescription": "Ein kleines Missgeschick in der Küche. Dieser Bereich konnte nicht vollständig geladen werden. Versuche es noch einmal oder kehre zur Startseite zurück.",
+      "viewDescription": "Ein kleines Missgeschick in der Küche. Diese Ansicht konnte nicht vollständig geladen werden. Versuche es noch einmal oder kehre zur Startseite zurück.",
+      "retry": "Erneut versuchen",
+      "home": "Zur Startseite",
+      "reference": "Referenz:"
+    },
     "default": "Das hat nicht geklappt. Bitte versuche es noch einmal.",
     "NOT_AUTHENTICATED": "Bitte melde dich an, um das zu tun.",
     "UNAUTHENTICATED": "Bitte melde dich an, um das zu tun.",

@@ -669,6 +669,7 @@ export function useCookSession(recipe: CookRecipe, options?: { householdSize?: n
   );
 
   return {
+    loaded,
     stepIndex: state.stepIndex,
     timers: state.timers,
     activeTimers,

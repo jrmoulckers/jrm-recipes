@@ -489,7 +489,11 @@
       "unavailable": "El uso de almacenamiento no está disponible en este dispositivo, pero aún puedes borrar las recetas y fotos en caché abajo.",
       "clear": "Borrar recetas e imágenes en caché",
       "clearing": "Borrando…",
-      "cleared": "Caché sin conexión borrada. Las recetas se reconstruyen a medida que navegas."
+      "cleared": "Caché sin conexión borrada. Las recetas se reconstruyen a medida que navegas.",
+      "clearFailed": "No se pudo borrar la caché sin conexión. Inténtalo de nuevo.",
+      "clearPartial": "No se pudieron borrar algunas recetas o imágenes en caché. Inténtalo de nuevo para borrar el resto.",
+      "clearUnavailable": "Este navegador no puede acceder a las cachés sin conexión ahora. Inténtalo de nuevo.",
+      "retryClear": "Volver a borrar recetas e imágenes en caché"
     },
     "manifest": {
       "screenshotWide": "Explora el recetario de tu familia",
@@ -578,6 +582,7 @@
     "eyebrow": "Receta paso a paso",
     "heading": "Añade una receta",
     "description": "Tómate tu tiempo. Tu progreso se guarda en este dispositivo.",
+    "descriptionWithoutDraft": "Tu progreso no se guarda en este dispositivo mientras no hayas iniciado sesión. Mantén esta pestaña abierta para seguir trabajando.",
     "planLimitTitle": "Has alcanzado el límite de tu plan",
     "toast": {
       "created": "Receta creada"
@@ -1617,6 +1622,15 @@
     }
   },
   "errors": {
+    "route": {
+      "title": "Algo salió mal",
+      "pageDescription": "Un pequeño contratiempo en la cocina. No pudimos terminar de cargar esta página. Puedes intentarlo de nuevo o volver al inicio.",
+      "sectionDescription": "Un pequeño contratiempo en la cocina. No pudimos terminar de cargar esta sección. Puedes intentarlo de nuevo o volver al inicio.",
+      "viewDescription": "Un pequeño contratiempo en la cocina. No pudimos terminar de cargar esta vista. Puedes intentarlo de nuevo o volver al inicio.",
+      "retry": "Intentar de nuevo",
+      "home": "Volver al inicio",
+      "reference": "Referencia:"
+    },
     "default": "No se pudo completar. Inténtalo de nuevo.",
     "NOT_AUTHENTICATED": "Inicia sesión para hacer eso.",
     "UNAUTHENTICATED": "Inicia sesión para hacer eso.",
