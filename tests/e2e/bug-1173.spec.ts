@@ -22,8 +22,33 @@ for (const width of [390, 1194]) {
       expect(initialServings).toBeGreaterThan(0);
       const initialAmounts = await amounts(page).allTextContents();
       expect(initialAmounts.length).toBeGreaterThan(0);
-      await page.getByRole('button', { name: 'More servings' }).click();
-      await page.getByRole('button', { name: 'More servings' }).click();
+      const more = page.getByRole('button', { name: 'More servings' });
+      for (let increment = 1; increment <= 2; increment++) {
+        // Metric and the preceding click can leave smooth scrolling in flight.
+        await more.scrollIntoViewIfNeeded();
+        await expect(more).toBeInViewport({ ratio: 1 });
+        await expect
+          .poll(
+            () =>
+              more.evaluate((element) => {
+                const rect = element.getBoundingClientRect();
+                return [0.1, 0.5, 0.9].every((x) =>
+                  [0.1, 0.5, 0.9].every((y) => {
+                    const hit = document.elementFromPoint(
+                      rect.x + rect.width * x,
+                      rect.y + rect.height * y,
+                    );
+                    return hit === element || (!!hit && element.contains(hit));
+                  }),
+                );
+              }),
+            { message: 'More servings must be unobscured before each native pointer action' },
+          )
+          .toBe(true);
+        // Keep the proven hit target; automatic click scrolling can hide it under the header.
+        await more.click({ scroll: 'none' });
+        await expect(servingCount(page)).toHaveText(String(initialServings + increment));
+      }
       await expect(servingCount(page)).toHaveText(String(initialServings + 2));
       const selectedAmounts = await amounts(page).allTextContents();
       expect(selectedAmounts).not.toEqual(initialAmounts);
