@@ -30,8 +30,12 @@ test('signed-out guided entry truthfully describes unsaved progress after typing
       actionRequests.push(request.url());
     }
   });
+  await page.goto('/recipes/new?flow=full');
+  const importer = page.locator('section').filter({
+    has: page.getByRole('heading', { name: 'Import a recipe', exact: true }),
+  });
+  await expect(importer.getByRole('status')).toContainText('Sign in to import');
   await page.goto('/recipes/new?flow=guided');
-  await expect(page.locator('header').getByText(/^(HC|EC)$/)).toHaveCount(0);
   const anonymousDescription = page.getByText(
     "Your progress isn't saved on this device while you're signed out. Keep this tab open to continue working.",
     { exact: true },
