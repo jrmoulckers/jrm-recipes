@@ -578,6 +578,7 @@
     "eyebrow": "Step-by-step recipe",
     "heading": "Add a recipe",
     "description": "Take your time. Your progress is saved on this device.",
+    "descriptionWithoutDraft": "Your progress isn't saved on this device while you're signed out. Keep this tab open to continue working.",
     "planLimitTitle": "You've reached your plan's limit",
     "toast": {
       "created": "Recipe created"

@@ -578,6 +578,7 @@
     "eyebrow": "Rezept Schritt für Schritt",
     "heading": "Rezept hinzufügen",
     "description": "Lass dir Zeit. Dein Fortschritt wird auf diesem Gerät gespeichert.",
+    "descriptionWithoutDraft": "Solange du nicht angemeldet bist, wird dein Fortschritt nicht auf diesem Gerät gespeichert. Lass diesen Tab offen, um weiterzuarbeiten.",
     "planLimitTitle": "Du hast das Limit deines Tarifs erreicht",
     "toast": {
       "created": "Rezept erstellt"
