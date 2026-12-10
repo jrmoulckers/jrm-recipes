@@ -112,7 +112,9 @@ async function expectServingsContained(
       expect(box.height, `${box.label}: target height`).toBeGreaterThanOrEqual(44);
     }
     if (box.count) {
-      expect(box.width, 'The count and noun retain their readable minimum').toBeGreaterThanOrEqual(96);
+      expect(box.width, 'The count and noun retain their readable minimum').toBeGreaterThanOrEqual(
+        96,
+      );
       expect(box.scrollWidth, 'The count and noun fit without clipping').toBeLessThanOrEqual(
         box.clientWidth + 1,
       );
