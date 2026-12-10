@@ -245,7 +245,9 @@ for (const width of [390, 1194]) {
         await expect(amounts(page)).toHaveText(selectedAmounts);
         await page.getByTestId('cook-mode-start').click();
 
-        const ingredients = page.getByRole('button', { name: 'Ingredients list and recipe scaling' });
+        const ingredients = page.getByRole('button', {
+          name: 'Ingredients list and recipe scaling',
+        });
         await ingredients.filter({ visible: true }).first().click();
         await expect(amounts(page)).toHaveText(selectedAmounts);
         await page.keyboard.press('Escape');
