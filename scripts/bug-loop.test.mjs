@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -210,6 +211,108 @@ describe('test execution and production wiring', () => {
     expect(pkg.scripts['test:e2e:bug']).toBe('node scripts/bug-loop.mjs e2e');
     expect(ci).toContain('name: Quality gate');
   });
+
+  it('accepts clean CI runs and rejects retry-to-green through the real Playwright config', () => {
+    const root = mkdtempSync(resolve('node_modules', '.playwright-policy-'));
+    fixtures.push(root);
+    const config = join(root, 'playwright.config.mjs');
+    writeFileSync(
+      config,
+      `
+      import config from '../../playwright.config.ts';
+      export default {
+        ...config,
+        testDir: '.',
+        testMatch: 'policy.spec.mjs',
+        webServer: undefined,
+        reporter: 'json',
+        outputDir: './test-output',
+        use: { ...config.use, trace: 'off', screenshot: 'off', video: 'off' },
+      };
+      `,
+    );
+    writeFileSync(
+      join(root, 'policy.spec.mjs'),
+      `
+      import { test } from '@playwright/test';
+      test('CI policy clean', () => {});
+      test('CI policy retries once', ({}, testInfo) => {
+        if (testInfo.retry === 0) throw new Error('Controlled policy first-attempt failure');
+      });
+      `,
+    );
+    const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
+    for (const [title, flaky] of [
+      ['CI policy clean', false],
+      ['CI policy retries once', true],
+    ]) {
+      const result = spawnSync(
+        process.execPath,
+        [cli, 'test', '--config', config, '--grep', `${title}$`],
+        {
+          cwd: root,
+          encoding: 'utf8',
+          timeout: 20000,
+          maxBuffer: 8 * 1024 * 1024,
+          env: {
+            ...Object.fromEntries(
+              Object.entries(process.env).filter(
+                ([name]) => !name.toUpperCase().startsWith('PLAYWRIGHT_JSON_'),
+              ),
+            ),
+            CI: 'true',
+            TMPDIR: root,
+            TMP: root,
+            TEMP: root,
+            PLAYWRIGHT_TRANSFORM_CACHE_DIR: join(root, 'transform-cache'),
+            PWTEST_CACHE_DIR: join(root, 'transform-cache'),
+          },
+        },
+      );
+      expect(result.error, result.stderr).toBeUndefined();
+      expect(result.pid, result.stderr).toBeGreaterThan(0);
+      expect(result.signal, result.stderr).toBeNull();
+      const report = JSON.parse(result.stdout);
+      expect(report.errors).toEqual([]);
+      expect(report.stats).toMatchObject({
+        expected: flaky ? 0 : 1,
+        unexpected: 0,
+        flaky: flaky ? 1 : 0,
+        skipped: 0,
+      });
+      const specs = [];
+      const visit = (suite) => {
+        specs.push(...(suite.specs ?? []));
+        for (const child of suite.suites ?? []) visit(child);
+      };
+      for (const suite of report.suites) visit(suite);
+      expect(specs).toHaveLength(1);
+      expect(specs[0]).toMatchObject({ title, file: 'policy.spec.mjs' });
+      expect(specs[0].tests).toHaveLength(1);
+      const [test] = specs[0].tests;
+      expect(test).toMatchObject({
+        projectName: 'chromium',
+        expectedStatus: 'passed',
+        status: flaky ? 'flaky' : 'expected',
+      });
+      expect(test.results.map(({ retry, status }) => ({ retry, status }))).toEqual(
+        flaky
+          ? [
+              { retry: 0, status: 'failed' },
+              { retry: 1, status: 'passed' },
+            ]
+          : [{ retry: 0, status: 'passed' }],
+      );
+      expect(test.results[0].errors).toHaveLength(flaky ? 1 : 0);
+      if (flaky) {
+        expect(test.results[0].errors[0].message).toContain(
+          'Controlled policy first-attempt failure',
+        );
+      }
+      expect(test.results.at(-1).errors).toEqual([]);
+      expect(result.status, `Real repository CI exit policy for ${title}`).toBe(flaky ? 1 : 0);
+    }
+  }, 60000);
 
   it('drives the real entry point against a real diff, event and argument-safe test launcher', () => {
     const root = mkdtempSync(resolve('node_modules', '.bug-loop-fixture-'));
