@@ -714,7 +714,7 @@ async function RecipePage({
 
         <Tabs defaultValue="recipe" className="flex flex-col gap-2">
           <TabsList className="max-w-full flex-wrap self-start">
-            <TabsTrigger value="recipe">
+            <TabsTrigger id="recipe-tab-trigger" value="recipe">
               <BookOpen className="size-4" /> {t('tabs.recipe')}
             </TabsTrigger>
             <TabsTrigger value="timeline">
@@ -728,7 +728,7 @@ async function RecipePage({
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="recipe" className="mt-6">
+          <TabsContent value="recipe" aria-labelledby="recipe-tab-trigger" className="mt-6">
             <div className="grid gap-10 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
               {/* Ingredients */}
               <div className="lg:sticky lg:top-20 lg:self-start">
