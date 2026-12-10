@@ -276,6 +276,20 @@ describe('portable release contract', () => {
       productionSafetyIssues({
         ...accepted,
         APP_ENV: 'production',
+        RECOVERY_COPY_EXPIRES_AT: undefined,
+      }),
+    ).toEqual([]);
+    expect(
+      productionSafetyIssues({
+        ...accepted,
+        APP_ENV: 'production',
+        BACKUP_RETENTION_HOURS: undefined,
+      }).join(),
+    ).toContain('BACKUP_RETENTION_HOURS');
+    expect(
+      productionSafetyIssues({
+        ...accepted,
+        APP_ENV: 'production',
         RECOVERY_COPY_EXPIRES_AT: 'not-an-instant',
       }).join(),
     ).toContain('RECOVERY_COPY_EXPIRES_AT');
