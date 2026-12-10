@@ -272,7 +272,8 @@ the separately bounded bug fast lane.
 Retain meaningful original-red/fixed-green proof locally when available. Otherwise, separate
 counterfactual and fixed commits may obtain that proof in CI before readiness: the red must name
 the intended failing assertion, not a missing module, invalid environment, or runner failure.
-Preserve first failures. Reconcile the intended test inventory with the raw final report's
+Preserve first failures; CI retains failed-attempt traces, including attempt zero.
+Reconcile the intended test inventory with the raw final report's
 membership and first-attempt results; an aggregate green or an older head is not sufficient.
 Resolve every skipped/neutral job against its actual precondition rather than treating it as a pass.
 Keep unit, build, and E2E environments scoped as in the workflow.

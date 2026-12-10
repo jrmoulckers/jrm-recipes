@@ -36,7 +36,8 @@ export default defineConfig({
       ],
   use: {
     baseURL,
-    trace: 'on-first-retry',
+    // Keep the failed first attempt, not only its potentially passing retry.
+    trace: process.env.CI ? 'retain-on-failure' : 'on-first-retry',
     // Diagnostics for a failing journey: a screenshot at the point of failure
     // and the video of the failed attempt only. "only-on-failure" /
     // "retain-on-failure" keep green runs cheap and artifacts deterministic.
