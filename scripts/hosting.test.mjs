@@ -261,7 +261,8 @@ describe('portable release contract', () => {
   });
 
   it('accepts explicit recovery inventory through the Docker build arguments', () => {
-    const buildStage = readFileSync('Dockerfile', 'utf8').split('\nFROM ')[0];
+    const [, buildStage] = readFileSync('Dockerfile', 'utf8').split(/^FROM /m);
+    expect(buildStage).toMatch(/^[^\r\n]+ AS build\r?\n/);
     const supplied = {
       BACKUP_RETENTION_HOURS: '168',
       RECOVERY_COPY_EXPIRES_AT: '2027-01-01T00:00:00Z',
