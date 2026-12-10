@@ -260,6 +260,27 @@ describe('portable release contract', () => {
     );
   });
 
+  it('accepts explicit recovery inventory through the Docker build arguments', () => {
+    const buildStage = readFileSync('Dockerfile', 'utf8').split('\nFROM ')[0];
+    const supplied = {
+      BACKUP_RETENTION_HOURS: '168',
+      RECOVERY_COPY_EXPIRES_AT: '2027-01-01T00:00:00Z',
+    };
+    const declared = [...buildStage.matchAll(/^ARG (\w+)\s*$/gm)].map(([, name]) => name);
+    const accepted = Object.fromEntries(
+      Object.entries(supplied).filter(([name]) => declared.includes(name)),
+    );
+    expect(accepted).toEqual(supplied);
+    expect(productionSafetyIssues({ ...accepted, APP_ENV: 'production' })).toEqual([]);
+    expect(
+      productionSafetyIssues({
+        ...accepted,
+        APP_ENV: 'production',
+        RECOVERY_COPY_EXPIRES_AT: 'not-an-instant',
+      }).join(),
+    ).toContain('RECOVERY_COPY_EXPIRES_AT');
+  });
+
   it('keeps new database infrastructure private and unresolved decisions mandatory', () => {
     const bicep = readFileSync('infra/azure/private-data.bicep', 'utf8');
     expect(bicep).toContain("publicNetworkAccess: 'Disabled'");
