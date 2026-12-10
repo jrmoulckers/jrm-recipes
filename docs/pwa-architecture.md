@@ -78,7 +78,7 @@ personalized caches are removed.
 
 ## Offline fallbacks
 
-The offline page lives at [`src/app/~offline/page.tsx`](../src/app/~offline/page.tsx). It explains that opened recipes and Cook Mode can still work offline and mounts [`OfflineReconnect`](../src/components/pwa/offline-reconnect.tsx), which reloads when the browser returns online and offers a manual retry.
+The offline page lives at [`src/app/~offline/page.tsx`](../src/app/~offline/page.tsx). It explains that opened recipes and Cook Mode can still work offline and mounts [`OfflineReconnect`](../src/components/pwa/offline-reconnect.tsx), which recovers when already online or when the browser returns online and offers a manual retry. Recovery replaces an explicit `/~offline` visit with `/`, avoiding a self-reload loop; fallback HTML served at another requested URL reloads that URL instead, preserving its query and fragment. Both automatic recovery and manual retry use the same destination rule, with no persistent retry state. This behavior is confined to the fallback component, not active Cook Mode.
 
 Fallback matching is shared by [`src/lib/offline-fallback.ts`](../src/lib/offline-fallback.ts):
 
