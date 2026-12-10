@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import postgres from 'postgres';
 
 import enMessages from '../../src/messages/en.json' with { type: 'json' };
@@ -42,6 +42,20 @@ function documentNavigations(page: Page): string[] {
     }
   });
   return urls;
+}
+
+async function expectOffline(page: Page, testInfo: TestInfo, phase: string): Promise<void> {
+  const state = await page.evaluate(() => ({
+    url: window.location.href,
+    online: navigator.onLine,
+    timeOrigin: performance.timeOrigin,
+    controller: navigator.serviceWorker.controller?.scriptURL ?? null,
+  }));
+  await testInfo.attach(`offline-connectivity-${phase}`, {
+    body: JSON.stringify(state, null, 2),
+    contentType: 'application/json',
+  });
+  expect(state.online, `browser must report offline ${phase}`).toBe(false);
 }
 
 test.use({
@@ -96,12 +110,14 @@ test('1. #1219 explicit online utility recovers once instead of replacing its do
 test('2. #1219 offline utility recovers home on a real online transition', async ({
   page,
   context,
-}) => {
+}, testInfo) => {
   await bootServiceWorker(page);
   await context.setOffline(true);
   try {
+    await expectOffline(page, testInfo, 'before-navigation');
     const response = await page.goto('/~offline');
     expect(response?.fromServiceWorker()).toBe(true);
+    await expectOffline(page, testInfo, 'after-navigation');
     await expect(page.getByRole('status')).toHaveText('No connection');
     const navigations = documentNavigations(page);
     await context.setOffline(false);
@@ -116,12 +132,14 @@ test('2. #1219 offline utility recovers home on a real online transition', async
 test('3. #1219 offline utility manual retry opens the cached home destination', async ({
   page,
   context,
-}) => {
+}, testInfo) => {
   await bootServiceWorker(page);
   await context.setOffline(true);
   try {
+    await expectOffline(page, testInfo, 'before-navigation');
     const response = await page.goto('/~offline');
     expect(response?.fromServiceWorker()).toBe(true);
+    await expectOffline(page, testInfo, 'after-navigation');
     await expect(page.getByRole('status')).toHaveText('No connection');
     const navigations = documentNavigations(page);
     await page.waitForTimeout(SETTLE_MS);
@@ -138,7 +156,7 @@ test('3. #1219 offline utility manual retry opens the cached home destination', 
 test('4. #1219 genuine uncached service-worker fallback recovers its original URL, query and fragment', async ({
   page,
   context,
-}) => {
+}, testInfo) => {
   await bootServiceWorker(page);
   const original = new URL('/pricing?bug1219=original-destination#plans', page.url());
   // APIRequestContext bypasses the browser's worker/runtime cache.
@@ -150,8 +168,10 @@ test('4. #1219 genuine uncached service-worker fallback recovers its original UR
   const navigations = documentNavigations(page);
   await context.setOffline(true);
   try {
+    await expectOffline(page, testInfo, 'before-navigation');
     const response = await page.goto(original.href);
     expect(response?.fromServiceWorker(), 'must exercise actual worker fallback HTML').toBe(true);
+    await expectOffline(page, testInfo, 'after-navigation');
     await expect(page).toHaveURL(original.href);
     await expect(page.getByRole('heading', { name: /you.?re offline/i })).toBeVisible();
     await expect(page.getByRole('status')).toHaveText('No connection');
