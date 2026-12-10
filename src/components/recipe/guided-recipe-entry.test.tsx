@@ -1,12 +1,17 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider } from '~/components/ui/confirm-dialog';
+import { SUPPORTED_LOCALES } from '~/config/i18n';
 import { serializeDraft } from '~/lib/draft-storage';
 import { emptyGuidedRecipeDraft } from '~/lib/guided-recipe';
 import { draftStorageKey } from '~/lib/use-autosave-draft';
 import { IntlWrapper } from '~/test/intl';
+import arMessages from '~/messages/ar.json';
+import deMessages from '~/messages/de.json';
+import enMessages from '~/messages/en.json';
+import esMessages from '~/messages/es.json';
 import { createRecipeAction } from '~/server/recipes/actions';
 import { GuidedRecipeEntry } from './guided-recipe-entry';
 
@@ -33,9 +38,12 @@ vi.mock('~/components/recipe/recipe-preview', () => ({
 
 const mockedCreate = vi.mocked(createRecipeAction);
 
-function renderGuided(props: React.ComponentProps<typeof GuidedRecipeEntry> = {}) {
+function renderGuided(
+  props: React.ComponentProps<typeof GuidedRecipeEntry> = {},
+  intl: Omit<React.ComponentProps<typeof IntlWrapper>, 'children'> = {},
+) {
   return render(
-    <IntlWrapper>
+    <IntlWrapper {...intl}>
       <ConfirmProvider>
         <GuidedRecipeEntry {...props} />
       </ConfirmProvider>
@@ -73,6 +81,59 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('GuidedRecipeEntry (#398)', () => {
+  const catalogs = { en: enMessages, es: esMessages, de: deMessages, ar: arMessages };
+
+  it.each(SUPPORTED_LOCALES)(
+    'matches the %s introduction to draft-owner eligibility (#1192)',
+    (locale) => {
+      const messages = catalogs[locale];
+      const intl = { locale, messages };
+      for (const draftOwnerId of [undefined, '']) {
+        const ownerless = renderGuided({ draftOwnerId }, intl);
+        expect(screen.queryByText(messages.guidedRecipe.description)).not.toBeInTheDocument();
+        expect(screen.getByText(messages.guidedRecipe.descriptionWithoutDraft)).toBeInTheDocument();
+        ownerless.unmount();
+      }
+
+      renderGuided({ draftOwnerId: 'user-1' }, intl);
+      expect(screen.getByText(messages.guidedRecipe.description)).toBeInTheDocument();
+      expect(
+        screen.queryByText(messages.guidedRecipe.descriptionWithoutDraft),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it('keeps ownerless edits in memory without writing a device draft (#1192)', async () => {
+    const user = userEvent.setup();
+    renderGuided();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      window.localStorage.setItem('bug-1192-write-control', 'control');
+      expect(setItem).toHaveBeenCalledOnce();
+      window.localStorage.removeItem('bug-1192-write-control');
+      setItem.mockClear();
+
+      await user.type(screen.getByLabelText('Recipe name'), 'Unsaved pie');
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      expect(screen.getByLabelText('Recipe name')).toHaveValue('Unsaved pie');
+      expect(screen.queryByText(enMessages.guidedRecipe.description)).not.toBeInTheDocument();
+      expect(screen.getByText(enMessages.guidedRecipe.descriptionWithoutDraft)).toBeInTheDocument();
+      await act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+      });
+      expect(setItem).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: 'Back to recipes' }));
+      await user.click(screen.getByRole('button', { name: 'Leave' }));
+
+      await waitFor(() => expect(push).toHaveBeenCalledWith('/recipes'));
+      expect(setItem).not.toHaveBeenCalled();
+      expect(mockedCreate).not.toHaveBeenCalled();
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
   it('guards each required step and associates the error with its input', async () => {
     const user = userEvent.setup();
     renderGuided();
