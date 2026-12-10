@@ -78,7 +78,7 @@ describe.each(SUPPORTED_LOCALES)('dietary active chips in %s (#1230)', (locale) 
         name: t('facetAriaAll', { label: t('field.dietary'), count: 1 }),
       }),
     );
-    expect(screen.getByRole('checkbox', { name: value, exact: true })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: value })).toBeChecked();
     expect(navigation.push).not.toHaveBeenCalled();
   });
 
@@ -91,7 +91,6 @@ describe.each(SUPPORTED_LOCALES)('dietary active chips in %s (#1230)', (locale) 
       fireEvent.click(
         within(chips).getByRole('button', {
           name: `${t('chip.diet', { value: catalog.classificationNames.vegetarian })} ${t('removeFilter')}`,
-          exact: true,
         }),
       );
       expect(lastParams().getAll('diet')).toEqual(['dairy-free', 'vegan']);
@@ -105,7 +104,7 @@ describe.each(SUPPORTED_LOCALES)('dietary active chips in %s (#1230)', (locale) 
           t('chip.diet', { value: catalog.classificationNames['dairy-free'] }),
         ),
       ).toBeVisible();
-      fireEvent.click(screen.getByRole('button', { name: t('clear'), exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: t('clear') }));
       expect(navigation.push.mock.lastCall![0]).toBe('/recipes');
       navigation.query = '';
       rerender(controls(locale));
