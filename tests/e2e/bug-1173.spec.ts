@@ -177,11 +177,37 @@ for (const width of [390, 1194]) {
         increment: number;
         observations: ReturnType<typeof observeMoreHitState>[];
       }[] = [];
-      for (let increment = 1; increment <= 2; increment++) {
-        const samples: (typeof preparationSamples)[number] = { increment, observations: [] };
-        preparationSamples.push(samples);
-        let phase = 'scrollIntoViewIfNeeded';
-        try {
+      let activeIncrement = 0;
+      let phase = 'scrollIntoViewIfNeeded';
+      const retainPreparation = async (outcome: 'passed' | 'failed') => {
+        await testInfo.attach('more-preparation-hit-state', {
+          body: Buffer.from(
+            JSON.stringify({
+              diagnosticIssue: 1187,
+              route: page.url(),
+              viewport: page.viewportSize(),
+              outcome,
+              increment: activeIncrement,
+              phase,
+              nodeCapturedAt: new Date().toISOString(),
+              nodeClock: 'Node wall clock at post-journey attachment; not browser monotonic time',
+              observationStatus: preparationSamples.some((sample) => sample.observations.length)
+                ? 'Hit observations retained; inspect each increment, boolean and point'
+                : 'No hit observations; no poll observation returned',
+              timingCaveat:
+                'Read-only diagnostics sample all nine points even after a miss; metadata reads and serialization add timing perturbation. Chrome context is bounded to six ancestors and twelve entries; absent entries do not prove absence of obstruction.',
+              preparationSamples,
+            }),
+          ),
+          contentType: 'application/json',
+        });
+      };
+      try {
+        for (let increment = 1; increment <= 2; increment++) {
+          const samples: (typeof preparationSamples)[number] = { increment, observations: [] };
+          preparationSamples.push(samples);
+          activeIncrement = increment;
+          phase = 'scrollIntoViewIfNeeded';
           // Metric and the preceding click can leave smooth scrolling in flight.
           await more.scrollIntoViewIfNeeded();
           phase = 'full viewport assertion';
@@ -197,82 +223,67 @@ for (const width of [390, 1194]) {
               { message: 'More servings must be unobscured before each native pointer action' },
             )
             .toBe(true);
-        } catch (failure) {
-          try {
-            await testInfo.attach('more-preparation-hit-state', {
-              body: Buffer.from(
-                JSON.stringify({
-                  diagnosticIssue: 1187,
-                  route: page.url(),
-                  viewport: page.viewportSize(),
-                  increment,
-                  failedPhase: phase,
-                  nodeCapturedAt: new Date().toISOString(),
-                  nodeClock: 'Node wall clock at failure attachment; not browser monotonic time',
-                  observationStatus: samples.observations.length
-                    ? 'Hit observations retained; inspect each boolean and point'
-                    : 'No hit observations; preparation failed before a poll observation returned',
-                  timingCaveat:
-                    'Read-only diagnostics sample all nine points even after a miss; metadata reads and serialization add timing perturbation. Chrome context is bounded to six ancestors and twelve entries; absent entries do not prove absence of obstruction.',
-                  preparationSamples,
-                }),
-              ),
-              contentType: 'application/json',
-            });
-          } catch (attachmentFailure) {
-            console.error('More preparation diagnostic attachment failed:', attachmentFailure);
-          }
-          throw failure;
+          phase = 'native More action and servings assertion';
+          // Keep the proven hit target; automatic click scrolling can hide it under the header.
+          await more.click({ scroll: 'none' });
+          await expect(servingCount(page)).toHaveText(String(initialServings + increment));
         }
-        // Keep the proven hit target; automatic click scrolling can hide it under the header.
-        await more.click({ scroll: 'none' });
-        await expect(servingCount(page)).toHaveText(String(initialServings + increment));
+        phase = 'remaining native Cook journey';
+        await expect(servingCount(page)).toHaveText(String(initialServings + 2));
+        const selectedAmounts = await amounts(page).allTextContents();
+        expect(selectedAmounts).not.toEqual(initialAmounts);
+        await expect(metric).toHaveAttribute('aria-pressed', 'true');
+
+        await page.getByRole('link', { name: entry, exact: true }).click();
+        await expect(page).toHaveURL(`${path}/cook`);
+        await expect(page.getByTestId('cook-mode-start')).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Metric', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        );
+        await expect(servingCount(page)).toHaveText(String(initialServings + 2));
+        await expect(amounts(page)).toHaveText(selectedAmounts);
+        await page.getByTestId('cook-mode-start').click();
+
+        const ingredients = page.getByRole('button', { name: 'Ingredients list and recipe scaling' });
+        await ingredients.filter({ visible: true }).first().click();
+        await expect(amounts(page)).toHaveText(selectedAmounts);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).not.toBeVisible();
+        await ingredients.filter({ visible: true }).first().click();
+        await expect(page.getByRole('button', { name: 'Metric', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        );
+        await page.getByRole('button', { name: 'More servings' }).click();
+        const cookAmounts = await amounts(page).allTextContents();
+        await page.keyboard.press('Escape');
+        await page.reload();
+        await ingredients.filter({ visible: true }).first().click();
+        await expect(servingCount(page)).toHaveText(String(initialServings + 3));
+        await expect(amounts(page)).toHaveText(cookAmounts);
+        await page.keyboard.press('Escape');
+        await page.getByRole('link', { name: 'Exit cook mode' }).click();
+        await expect(page).toHaveURL(path!);
+        await expect(page.getByRole('button', { name: 'Metric', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        );
+        await expect(servingCount(page)).toHaveText(String(initialServings + 3));
+        await expect(amounts(page)).toHaveText(cookAmounts);
+        await page.goBack();
+        await ingredients.filter({ visible: true }).first().click();
+        await expect(amounts(page)).toHaveText(cookAmounts);
+      } catch (failure) {
+        try {
+          await retainPreparation('failed');
+        } catch (attachmentFailure) {
+          console.error('More preparation diagnostic attachment failed:', attachmentFailure);
+        }
+        throw failure;
       }
-      await expect(servingCount(page)).toHaveText(String(initialServings + 2));
-      const selectedAmounts = await amounts(page).allTextContents();
-      expect(selectedAmounts).not.toEqual(initialAmounts);
-      await expect(metric).toHaveAttribute('aria-pressed', 'true');
-
-      await page.getByRole('link', { name: entry, exact: true }).click();
-      await expect(page).toHaveURL(`${path}/cook`);
-      await expect(page.getByTestId('cook-mode-start')).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Metric', exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      await expect(servingCount(page)).toHaveText(String(initialServings + 2));
-      await expect(amounts(page)).toHaveText(selectedAmounts);
-      await page.getByTestId('cook-mode-start').click();
-
-      const ingredients = page.getByRole('button', { name: 'Ingredients list and recipe scaling' });
-      await ingredients.filter({ visible: true }).first().click();
-      await expect(amounts(page)).toHaveText(selectedAmounts);
-      await page.keyboard.press('Escape');
-      await expect(page.getByRole('dialog')).not.toBeVisible();
-      await ingredients.filter({ visible: true }).first().click();
-      await expect(page.getByRole('button', { name: 'Metric', exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      await page.getByRole('button', { name: 'More servings' }).click();
-      const cookAmounts = await amounts(page).allTextContents();
-      await page.keyboard.press('Escape');
-      await page.reload();
-      await ingredients.filter({ visible: true }).first().click();
-      await expect(servingCount(page)).toHaveText(String(initialServings + 3));
-      await expect(amounts(page)).toHaveText(cookAmounts);
-      await page.keyboard.press('Escape');
-      await page.getByRole('link', { name: 'Exit cook mode' }).click();
-      await expect(page).toHaveURL(path!);
-      await expect(page.getByRole('button', { name: 'Metric', exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      await expect(servingCount(page)).toHaveText(String(initialServings + 3));
-      await expect(amounts(page)).toHaveText(cookAmounts);
-      await page.goBack();
-      await ingredients.filter({ visible: true }).first().click();
-      await expect(amounts(page)).toHaveText(cookAmounts);
+      phase = 'native journey complete';
+      await retainPreparation('passed');
     });
   }
 }
