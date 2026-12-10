@@ -113,6 +113,7 @@ for (const width of [1194, 739]) {
 
 test('bug-1176: genuine recipe Cook Mode and print pages remain focused', async ({ page }) => {
   await page.setViewportSize({ width: 1194, height: 1030 });
+  const bottomNav = page.getByRole('navigation', { name: 'Primary mobile', exact: true });
   const recipePath = await gotoSeededRecipe(page);
   expect(recipePath, 'This regression requires the existing CI-seeded recipe').not.toBeNull();
   await expectBottomTabs(page);
@@ -121,15 +122,11 @@ test('bug-1176: genuine recipe Cook Mode and print pages remain focused', async 
   await expect(
     page.getByTestId('cook-mode-start').or(page.locator('#current-step-title')).first(),
   ).toBeVisible();
-  await expect(
-    page.getByRole('navigation', { name: 'Primary mobile', exact: true }),
-  ).toHaveCount(0);
+  await expect(bottomNav).toHaveCount(0);
 
   await page.goto(`${recipePath}/print`);
   await expect(page.getByRole('heading', { name: /ingredients/i })).toBeVisible();
-  await expect(
-    page.getByRole('navigation', { name: 'Primary mobile', exact: true }),
-  ).toHaveCount(0);
+  await expect(bottomNav).toHaveCount(0);
   await page.goBack();
   await page.goBack();
   await expectBottomTabs(page);
