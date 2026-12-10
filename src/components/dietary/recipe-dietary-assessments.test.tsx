@@ -172,7 +172,9 @@ describe('RecipeDietaryAssessments', () => {
 
     await user.click(screen.getByRole('button', { name: /Dairy-free\. Status: Review suggested/ }));
     await user.click(screen.getByRole('button', { name: 'Correct assessment' }));
-    expect(screen.getByText('Review ingredient analysis').closest('details')).toHaveAttribute('open');
+    expect(screen.getByText('Review ingredient analysis').closest('details')).toHaveAttribute(
+      'open',
+    );
     expect(screen.getByText('Review milk')).toHaveFocus();
   });
 

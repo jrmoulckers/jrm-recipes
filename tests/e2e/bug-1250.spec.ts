@@ -23,7 +23,8 @@ async function expectSelectedPanel(page: Page, tab: Locator) {
     const identifiedElements = [...document.querySelectorAll('[id]')];
     return {
       triggerUnique:
-        trigger.id !== '' && identifiedElements.filter((node) => node.id === trigger.id).length === 1,
+        trigger.id !== '' &&
+        identifiedElements.filter((node) => node.id === trigger.id).length === 1,
       panelUnique:
         target !== null && identifiedElements.filter((node) => node.id === target.id).length === 1,
       panelRole: target?.getAttribute('role'),
