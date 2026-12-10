@@ -148,7 +148,7 @@ describe('command-menu search availability (#1177)', () => {
   }
 
   it('ignores a cancelled body that finishes after newer results', async () => {
-    const body = deferred<{ items: typeof recipe[] }>();
+    const body = deferred<{ items: Array<typeof recipe> }>();
     const response = Response.json({ items: [] });
     vi.spyOn(response, 'json').mockImplementation(() => body.promise);
     vi.mocked(fetch).mockResolvedValueOnce(response);

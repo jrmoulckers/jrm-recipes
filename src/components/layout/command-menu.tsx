@@ -331,23 +331,6 @@ export function CommandMenu() {
                       );
                     })}
                   </ul>
-                  <div className={unavailable ? 'border-t border-border px-4 py-3' : undefined}>
-                    <p role="status" className="text-sm text-muted-foreground">
-                      {unavailable ? t('unavailable') : ''}
-                    </p>
-                    {unavailable && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRetryAttempt((attempt) => attempt + 1);
-                          inputRef.current?.focus();
-                        }}
-                        className="mt-2 inline-flex min-h-11 items-center rounded-md px-3 text-sm font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
-                      >
-                        {t('retry')}
-                      </button>
-                    )}
-                  </div>
                 </li>
               )}
 
@@ -437,6 +420,23 @@ export function CommandMenu() {
                 </li>
               )}
             </ul>
+            <div className={unavailable ? 'border-t border-border px-4 py-3' : undefined}>
+              <p role="status" className="text-sm text-muted-foreground">
+                {unavailable ? t('unavailable') : ''}
+              </p>
+              {unavailable && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRetryAttempt((attempt) => attempt + 1);
+                    inputRef.current?.focus();
+                  }}
+                  className="mt-2 inline-flex min-h-11 items-center rounded-md px-3 text-sm font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                >
+                  {t('retry')}
+                </button>
+              )}
+            </div>
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
