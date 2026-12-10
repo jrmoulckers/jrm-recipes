@@ -8,7 +8,7 @@ const cookName = 'Navigation fixture cook';
 const recipeTitle = 'Navigation regression recipe';
 
 const test = base.extend<{ profilePath: string }>({
-  profilePath: async ({ baseURL }, use) => {
+  profilePath: async ({ baseURL }, provideProfilePath) => {
     if (!baseURL || !['localhost', '127.0.0.1'].includes(new URL(baseURL).hostname)) {
       throw new Error('The navigation regression requires the local E2E server.');
     }
@@ -36,7 +36,7 @@ const test = base.extend<{ profilePath: string }>({
           values (${recipeId}, 'print', ${recipeTitle}, ${cookId}, 'public', 'published')
         `;
       });
-      await use(`/cooks/${handle}`);
+      await provideProfilePath(`/cooks/${handle}`);
     } finally {
       try {
         await sql`delete from recipes where id = ${recipeId} and author_id = ${cookId}`;
@@ -51,10 +51,15 @@ const test = base.extend<{ profilePath: string }>({
 async function expectBottomTabs(page: Page) {
   const nav = page.getByRole('navigation', { name: 'Primary mobile', exact: true });
   await expect(nav).toBeVisible();
-  await expect(nav.getByRole('link')).toHaveText(['Home', 'Recipes', 'Plan', 'Shopping', 'Profile']);
-  for (const name of ['Home', 'Recipes', 'Plan', 'Shopping', 'Profile']) {
+  const links = nav.getByRole('link');
+  await expect(links).toHaveCount(5);
+  for (const [index, href] of ['/', '/recipes', '/plan', '/shopping', '/profile'].entries()) {
+    await expect(links.nth(index)).toHaveAttribute('href', href);
+  }
+  for (const name of ['Home', 'Recipes', 'Plan', 'Shopping']) {
     await expect(nav.getByRole('link', { name, exact: true })).toBeVisible();
   }
+  await expect(nav.getByRole('link', { name: /Profile$/ })).toBeVisible();
   return nav;
 }
 
