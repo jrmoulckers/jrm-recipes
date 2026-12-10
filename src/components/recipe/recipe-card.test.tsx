@@ -6,6 +6,10 @@ import { RecipeCard, type CardRecipe } from './recipe-card';
 import { useActiveMemberStore } from '~/lib/active-member-store';
 import type { ReactElement } from 'react';
 import { IntlWrapper } from '~/test/intl';
+import en from '~/messages/en.json';
+import es from '~/messages/es.json';
+import de from '~/messages/de.json';
+import ar from '~/messages/ar.json';
 
 function render(ui: ReactElement) {
   return rtlRender(<IntlWrapper>{ui}</IntlWrapper>);
@@ -54,6 +58,89 @@ function preloadImageLinks() {
     document.head.querySelectorAll<HTMLLinkElement>('link[rel="preload"][as="image"]'),
   );
 }
+
+describe.each([
+  ['en', en],
+  ['es', es],
+  ['de', de],
+  ['ar', ar],
+] as const)('RecipeCard difficulty in %s (#1228)', (locale, messages) => {
+  it.each(['easy', 'medium', 'hard'] as const)(
+    'translates the %s enum from the real catalog',
+    (difficulty) => {
+      rtlRender(
+        <IntlWrapper locale={locale} messages={messages}>
+          <RecipeCard recipe={makeRecipe({ difficulty })} />
+        </IntlWrapper>,
+      );
+
+      expect(
+        screen.getByText(messages.recipeDetail.difficulty[difficulty], { exact: true }),
+      ).toBeVisible();
+      expect(screen.queryByText(difficulty, { exact: true })).not.toBeInTheDocument();
+    },
+  );
+
+  it('omits a null difficulty without adding a placeholder', () => {
+    rtlRender(
+      <IntlWrapper locale={locale} messages={messages}>
+        <RecipeCard recipe={makeRecipe({ difficulty: null })} />
+      </IntlWrapper>,
+    );
+
+    const metadata = screen.getByText(messages.recipe.recipeCard.unrated).parentElement;
+    expect(metadata?.children).toHaveLength(3);
+    for (const label of Object.values(messages.recipeDetail.difficulty)) {
+      expect(screen.queryByText(label, { exact: true })).not.toBeInTheDocument();
+    }
+  });
+
+  it('preserves authored content, metadata, classifications and keyboard destinations', async () => {
+    const user = userEvent.setup();
+    const recipe = makeRecipe({
+      author: { name: 'Julia', slug: 'julia' },
+      ratingCount: 2,
+      ratingSum: 9,
+      tags: [{ tag: { name: 'Italian', slug: 'italian', category: 'cuisine' } }],
+    });
+    const original = structuredClone(recipe);
+    const { container } = rtlRender(
+      <IntlWrapper locale={locale} messages={messages}>
+        <RecipeCard
+          recipe={recipe}
+          canFavorite
+          quickPlan={{
+            days: [{ value: '2026-09-08', label: 'Tue, Sep 8' }],
+            defaultDate: '2026-09-08',
+          }}
+        />
+      </IntlWrapper>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Sourdough' })).toBeVisible();
+    expect(screen.getByText('Crusty loaf')).toBeVisible();
+    expect(screen.getByText('2 hr', { exact: true })).toBeVisible();
+    expect(screen.getByText('2', { exact: true })).toBeVisible();
+    expect(screen.getByRole('img', { name: '4.5 out of 5 stars, 2 ratings' })).toBeVisible();
+    expect(screen.getByText(messages.classificationNames.italian)).toBeVisible();
+    expect(screen.getByText(messages.recipeDetail.difficulty.medium)).toBeVisible();
+
+    const detail = screen.getByRole('link', { name: 'Sourdough' });
+    const favorite = screen.getByRole('button', { name: messages.collections.favorite.a11y.save });
+    const plan = screen.getByRole('button', { name: messages.recipe.quickPlan.addThisWeek });
+    const cook = screen.getByRole('link', {
+      name: messages.recipe.recipeCard.cookAria.replace('{title}', recipe.title),
+    });
+    expect(detail).toHaveAttribute('href', '/recipes/julia/sourdough');
+    expect(cook).toHaveAttribute('href', '/recipes/julia/sourdough/cook');
+    expect(container.querySelector('a a, a button, button a, button button')).toBeNull();
+    for (const control of [detail, favorite, plan, cook]) {
+      await user.tab();
+      expect(control).toHaveFocus();
+    }
+    expect(recipe).toEqual(original);
+  });
+});
 
 describe('RecipeCard interactions', () => {
   const quickPlan = {
