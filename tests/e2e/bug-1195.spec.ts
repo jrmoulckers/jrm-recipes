@@ -23,12 +23,12 @@ test('bug #1195: filter purpose names survive real selections from the 15-minute
   const updating = page.getByRole('status', { name: /^Updating results/ });
   await expect(updating).toHaveCount(0);
   const resultLinks = page.getByRole('main').locator('a[aria-labelledby]');
+  const readResults = () =>
+    resultLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href')));
   const resultHeading = page.getByRole('heading', { name: /^(?:Results|No matches)$/ });
   await expect(resultHeading).toBeVisible();
   const originalHeading = await resultHeading.innerText();
-  const originalResults = await resultLinks.evaluateAll((links) =>
-    links.map((link) => link.getAttribute('href')),
-  );
+  const originalResults = await readResults();
   const originalURL = page.url();
   const filters = page.getByRole('button', { name: /^Filters(?:\s*\d+)?$/ });
   if ((await filters.getAttribute('aria-expanded')) === 'true') await filters.click();
@@ -37,9 +37,7 @@ test('bug #1195: filter purpose names survive real selections from the 15-minute
   await expect(filters).toHaveAttribute('aria-expanded', 'true');
   await expect(page).toHaveURL(originalURL);
   await expect(resultHeading).toHaveText(originalHeading);
-  expect(
-    await resultLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href'))),
-  ).toEqual(originalResults);
+  expect(await readResults()).toEqual(originalResults);
 
   const fieldNames = ['Difficulty', 'Max time', 'Min protein', 'Max calories', 'Max carbs'];
   for (const name of fieldNames) {
@@ -82,15 +80,11 @@ test('bug #1195: filter purpose names survive real selections from the 15-minute
 
   const selectedURL = page.url();
   const selectedHeading = await resultHeading.innerText();
-  const selectedResults = await resultLinks.evaluateAll((links) =>
-    links.map((link) => link.getAttribute('href')),
-  );
+  const selectedResults = await readResults();
   await page.reload();
   await expect(page).toHaveURL(selectedURL);
   await expect(resultHeading).toHaveText(selectedHeading);
-  await expect
-    .poll(() => resultLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href'))))
-    .toEqual(selectedResults);
+  await expect.poll(readResults).toEqual(selectedResults);
   for (const selection of selections) {
     await expect(page.getByRole('combobox', { name: selection.name, exact: true })).toHaveText(
       selection.option,
