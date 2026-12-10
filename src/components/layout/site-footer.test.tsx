@@ -48,10 +48,10 @@ describe('SiteFooter', () => {
         [messages.footer.pricing, '/pricing'],
         [messages.footer.billing, '/settings/billing'],
         [messages.footer.github, brand.links.github],
-      ]) {
-        expect(screen.getByRole('link', { name: label, exact: true })).toHaveAttribute('href', href);
+      ] as const) {
+        expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
       }
-      const github = screen.getByRole('link', { name: messages.footer.github, exact: true });
+      const github = screen.getByRole('link', { name: messages.footer.github });
       expect(github).toHaveAttribute('target', '_blank');
       expect(github).toHaveAttribute('rel', 'noreferrer');
       if (locale === 'en') {

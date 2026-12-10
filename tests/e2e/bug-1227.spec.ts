@@ -31,9 +31,7 @@ for (const [locale, messages] of [
     await expect(
       page.getByRole('contentinfo').getByText(en.metadata.tagline, { exact: true }),
     ).toBeVisible();
-    await page
-      .getByRole('button', { name: en.profile.preferences.language, exact: true })
-      .click();
+    await page.getByRole('button', { name: en.profile.preferences.language, exact: true }).click();
     await page.getByRole('menuitemradio', { name: LOCALE_ENDONYMS[locale], exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     await page.keyboard.press('Escape');
@@ -56,8 +54,11 @@ for (const [locale, messages] of [
         [messages.footer.pricing, '/pricing'],
         [messages.footer.billing, '/settings/billing'],
         [messages.footer.github, brand.links.github],
-      ]) {
-        await expect(footer.getByRole('link', { name: label, exact: true })).toHaveAttribute('href', href);
+      ] as const) {
+        await expect(footer.getByRole('link', { name: label, exact: true })).toHaveAttribute(
+          'href',
+          href,
+        );
       }
       const github = footer.getByRole('link', { name: messages.footer.github, exact: true });
       await expect(github).toHaveAttribute('target', '_blank');
