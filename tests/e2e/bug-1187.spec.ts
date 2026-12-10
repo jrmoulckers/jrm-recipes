@@ -144,6 +144,10 @@ test('partial batch and per-piece weights disclose omitted lines, unlike complet
               name: copy.system.grams,
               exact: true,
             });
+            await expect(gramsButton).toBeEnabled();
+            await gramsButton.evaluate((button) =>
+              button.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' }),
+            );
             const gramsBounds = await gramsButton.evaluate((button) => {
               const rect = button.getBoundingClientRect();
               return {
@@ -153,7 +157,37 @@ test('partial batch and per-piece weights disclose omitted lines, unlike complet
                 bottom: rect.bottom,
                 viewportWidth: window.innerWidth,
                 viewportHeight: window.innerHeight,
+                chrome: [...document.querySelectorAll('header, nav')]
+                  .filter((element) => {
+                    const style = getComputedStyle(element);
+                    return style.position === 'fixed' || style.position === 'sticky';
+                  })
+                  .map((element) => {
+                    const bounds = element.getBoundingClientRect();
+                    return {
+                      tag: element.tagName,
+                      label: element.getAttribute('aria-label'),
+                      left: bounds.left,
+                      right: bounds.right,
+                      top: bounds.top,
+                      bottom: bounds.bottom,
+                      width: bounds.width,
+                      height: bounds.height,
+                    };
+                  })
+                  .filter((bounds) => bounds.width > 0 && bounds.height > 0),
+                hitPoints: [0.1, 0.5, 0.9].flatMap((xFraction) =>
+                  [0.1, 0.5, 0.9].map((yFraction) => {
+                    const x = rect.left + rect.width * xFraction;
+                    const y = rect.top + rect.height * yFraction;
+                    return { x, y, hitsTarget: button.contains(document.elementFromPoint(x, y)) };
+                  }),
+                ),
               };
+            });
+            await test.info().attach(`bug-1187-${locale}-${width}-${fixture.kind}-grams-action`, {
+              body: JSON.stringify(gramsBounds),
+              contentType: 'application/json',
             });
             expect(
               gramsBounds.left,
@@ -162,6 +196,19 @@ test('partial batch and per-piece weights disclose omitted lines, unlike complet
             expect(gramsBounds.right).toBeLessThanOrEqual(gramsBounds.viewportWidth);
             expect(gramsBounds.top).toBeGreaterThanOrEqual(0);
             expect(gramsBounds.bottom).toBeLessThanOrEqual(gramsBounds.viewportHeight);
+            for (const chrome of gramsBounds.chrome) {
+              expect(
+                gramsBounds.right <= chrome.left ||
+                  gramsBounds.left >= chrome.right ||
+                  gramsBounds.bottom <= chrome.top ||
+                  gramsBounds.top >= chrome.bottom,
+                `Grams is exposed outside ${chrome.tag} ${chrome.label ?? ''}`,
+              ).toBe(true);
+            }
+            expect(
+              gramsBounds.hitPoints.every((point) => point.hitsTarget),
+              'All nine Grams pointer positions hit the target before native activation',
+            ).toBe(true);
             // Keep the contained target in place through Playwright's internal alignment retries.
             await gramsButton.click({ scroll: 'none' });
             await expect(gramsButton).toBeFocused();
