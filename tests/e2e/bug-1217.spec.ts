@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import deMessages from '../../src/messages/de.json' with { type: 'json' };
 import arMessages from '../../src/messages/ar.json' with { type: 'json' };
 
-test.use({ viewport: { width: 375, height: 667 } });
+test.use({ viewport: { width: 375, height: 667 }, serviceWorkers: 'block' });
 
 test.beforeEach(({ baseURL }) => {
   if (!baseURL || !['localhost', '127.0.0.1'].includes(new URL(baseURL).hostname)) {
