@@ -2754,6 +2754,9 @@
     "cookWithInput": {
       "addIngredients": "Add ingredients you have…",
       "addMore": "Add more…",
+      "limitPlaceholder": "Pantry limit reached…",
+      "limitReached": "You can use up to {count} ingredients. Remove an ingredient to add another. Unaccepted ingredients stay in the input.",
+      "tooLong": "Each ingredient must be {count} characters or fewer. Shorten the ingredients kept in the input and try again.",
       "addIngredientAria": "Add an ingredient you have",
       "removeItem": "Remove {item}",
       "help": "Enter what's in your pantry. We'll rank recipes by how much you already have."

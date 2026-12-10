@@ -2754,6 +2754,9 @@
     "cookWithInput": {
       "addIngredients": "Zutaten hinzufügen, die du hast…",
       "addMore": "Mehr hinzufügen…",
+      "limitPlaceholder": "Zutatenlimit erreicht…",
+      "limitReached": "Du kannst bis zu {count} Zutaten verwenden. Entferne eine Zutat, um eine weitere hinzuzufügen. Nicht angenommene Zutaten bleiben im Eingabefeld.",
+      "tooLong": "Jede Zutat darf höchstens {count} Zeichen enthalten. Kürze die Zutaten, die im Eingabefeld bleiben, und versuche es erneut.",
       "addIngredientAria": "Eine Zutat hinzufügen, die du hast",
       "removeItem": "{item} entfernen",
       "help": "Gib ein, was in deinem Vorratsschrank ist. Wir sortieren Rezepte danach, wie viel du schon da hast."

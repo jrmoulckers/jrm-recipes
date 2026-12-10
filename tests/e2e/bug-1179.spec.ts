@@ -85,11 +85,18 @@ test('bug #1179: capacity preserves rejected drafts, consistent URLs and recover
   await expect(page.getByRole('button', { name: 'Remove lemon', exact: true })).toBeVisible();
 });
 
-test('bug #1179: overflowing batch from an empty pantry retains its tail', async ({ page }) => {
+test('bug #1179: overflowing batch from an empty pantry retains its tail', async ({
+  page,
+  context,
+}) => {
   await page.goto('/recipes/cook-with');
   const input = page.getByRole('textbox', { name: 'Add an ingredient you have' });
   const batch = pantry.concat('olive oil', 'lemon', 'OLIVE OIL', '', 'EGGS').join(', ');
-  await input.fill(batch);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.evaluate((text) => navigator.clipboard.writeText(text), batch);
+  await input.focus();
+  await input.press('ControlOrMeta+V');
+  await expect(input).toHaveValue(batch);
   await expect(input).toHaveJSProperty('defaultValue', batch);
   await input.press(',');
   await expect(page).toHaveURL((url) => url.searchParams.get('have') === pantry.join(','));
