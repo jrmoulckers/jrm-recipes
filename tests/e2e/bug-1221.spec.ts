@@ -71,9 +71,11 @@ for (const { locale, messages } of localeCases) {
     });
     await expect(actions).not.toHaveAttribute('aria-modal', 'true');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await expect(
-      actions.getByRole('link', { name: messages.recipeDetail.actions.print, exact: true }),
-    ).toBeVisible();
+    const print = actions.getByRole('link', {
+      name: messages.recipeDetail.actions.print,
+      exact: true,
+    });
+    await expect(print).toBeVisible();
     expect(await actions.evaluate((element) => element.contains(document.activeElement))).toBe(true);
     await expect(page.getByRole('menu')).toHaveCount(0);
 
