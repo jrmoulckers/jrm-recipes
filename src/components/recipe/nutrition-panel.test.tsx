@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ReactElement } from 'react';
 
 import { IntlWrapper } from '~/test/intl';
+import arMessages from '~/messages/ar.json';
+import deMessages from '~/messages/de.json';
+import enMessages from '~/messages/en.json';
 import esMessages from '~/messages/es.json';
 import { NutritionPanel, type CalorieMember } from './nutrition-panel';
 import { useActiveMemberStore } from '~/lib/active-member-store';
@@ -135,6 +138,74 @@ describe('NutritionPanel', () => {
     expect(
       screen.getByText(/valores estimados según los introdujo quien cocina/i),
     ).toBeInTheDocument();
+  });
+});
+
+describe.each([
+  { locale: 'en', messages: enMessages },
+  { locale: 'es', messages: esMessages },
+  { locale: 'de', messages: deMessages },
+  { locale: 'ar', messages: arMessages },
+] as const)('NutritionPanel dietary badge basis ($locale, #1185)', ({ locale, messages }) => {
+  const copy = messages.nutritionPanel;
+
+  it('visibly qualifies per-serving badges through whole-recipe and back toggles', () => {
+    rtlRender(
+      <IntlWrapper locale={locale} messages={messages}>
+        <NutritionPanel nutrition={{ sodiumMg: 874, sugarGrams: 2 }} servings={4} />
+      </IntlWrapper>,
+    );
+    const region = screen.getByRole('region', { name: copy.aria });
+    const assertFlags = () => {
+      const qualifier = within(region).getByText(copy.flagsAria, { exact: true });
+      expect(qualifier.tagName).toBe('P');
+      expect(qualifier).toBeVisible();
+      const flags = within(region).getByRole('list', { name: copy.flagsAria });
+      expect(qualifier.nextElementSibling).toBe(flags);
+      const badges = within(flags).getAllByRole('listitem');
+      expect(badges).toHaveLength(2);
+      expect(badges[0]).toHaveTextContent('38%');
+      expect(badges[1]).toHaveTextContent('4%');
+      return flags.textContent;
+    };
+    const assertAmounts = (sodium: string, sugar: string) => {
+      const amounts = within(region).getAllByRole('definition');
+      expect(amounts).toHaveLength(2);
+      expect(amounts[0]).toHaveTextContent(sodium);
+      expect(amounts[0]).toHaveTextContent('mg');
+      expect(amounts[1]).toHaveTextContent(sugar);
+      expect(amounts[1]).toHaveTextContent('g');
+    };
+
+    const initialFlags = assertFlags();
+    expect(within(region).getByText(copy.amountsPerServing)).toBeVisible();
+    assertAmounts('874', '2');
+
+    fireEvent.click(within(region).getByRole('button', { name: copy.wholeRecipe, exact: true }));
+    expect(
+      within(region).getByRole('button', { name: copy.wholeRecipe, exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(assertFlags()).toBe(initialFlags);
+    expect(within(region).queryByText(copy.amountsPerServing)).not.toBeInTheDocument();
+    assertAmounts('3,496', '8');
+
+    fireEvent.click(within(region).getByRole('button', { name: copy.perServing, exact: true }));
+    expect(assertFlags()).toBe(initialFlags);
+    expect(within(region).getByText(copy.amountsPerServing)).toBeVisible();
+    assertAmounts('874', '2');
+  });
+
+  it('omits both the visible qualifier and list when no dietary flags are available', () => {
+    rtlRender(
+      <IntlWrapper locale={locale} messages={messages}>
+        <NutritionPanel nutrition={{ calories: 500 }} servings={4} />
+      </IntlWrapper>,
+    );
+    for (const basis of [copy.perServing, copy.wholeRecipe, copy.perServing]) {
+      fireEvent.click(screen.getByRole('button', { name: basis, exact: true }));
+      expect(screen.queryByText(copy.flagsAria, { exact: true })).not.toBeInTheDocument();
+      expect(screen.queryByRole('list', { name: copy.flagsAria })).not.toBeInTheDocument();
+    }
   });
 });
 
