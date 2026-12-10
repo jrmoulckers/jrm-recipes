@@ -55,7 +55,7 @@ for (const locale of ['en', 'es'] as const) {
     expect(new Set(titleIds).size).toBe(2);
   });
 
-  test(`simultaneous substitution dialogs resolve independent ${locale} titles (#1193)`, async ({
+  test(`coexisting substitution presenters retain independent ${locale} titles (#1193)`, async ({
     page,
     context,
     baseURL,
@@ -72,27 +72,12 @@ for (const locale of ['en', 'es'] as const) {
     const triggers = triggerNames.map((name) => page.getByRole('button', { name, exact: true }));
     for (const trigger of triggers) await expect(trigger).toHaveCount(1);
 
-    await triggers[0]!.focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('dialog')).toHaveCount(1);
-    const initialTitle = locale === 'en' ? 'Out of garlic?' : '¿Te quedaste sin garlic?';
-    await expect(page.getByRole('dialog').getByText(initialTitle, { exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-
-    for (const [index, trigger] of triggers.entries()) {
-      await trigger.evaluate((button) => {
-        if (!(button instanceof HTMLButtonElement)) {
-          throw new Error('Expected a substitution button');
-        }
-        button.click();
-      });
-      await expect(page.getByRole('dialog')).toHaveCount(index + 1);
-    }
-
     const dialogIds: string[] = [];
     const titleIds: string[] = [];
     for (const [index, trigger] of triggers.entries()) {
+      await trigger.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('dialog')).toHaveCount(1);
       await expect(trigger).toHaveAttribute('aria-expanded', 'true');
       const dialogId = await trigger.getAttribute('aria-controls');
       expect(dialogId).toBeTruthy();
@@ -108,6 +93,7 @@ for (const locale of ['en', 'es'] as const) {
       const titleId = await title.getAttribute('id');
       expect(titleId).toBeTruthy();
       await expect(dialog).toHaveAttribute('aria-labelledby', titleId!);
+      await expect(dialog).not.toHaveAttribute('aria-modal', 'true');
       const uniqueTitle = await title.evaluate((element) => {
         const elements = [...document.querySelectorAll('[id]')];
         const matches = elements.filter(({ id }) => id === element.id);
@@ -116,8 +102,21 @@ for (const locale of ['en', 'es'] as const) {
       expect(uniqueTitle).toBe(true);
       dialogIds.push(dialogId!);
       titleIds.push(titleId!);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(trigger).toBeFocused();
     }
     expect(new Set(dialogIds).size).toBe(2);
     expect(new Set(titleIds).size).toBe(2);
+    await triggers[0]!.focus();
+    await page.keyboard.press('Enter');
+    const reopened = page.locator(`[id="${dialogIds[0]}"]`);
+    await expect(reopened).toHaveAccessibleName(
+      locale === 'en' ? 'Out of garlic?' : '¿Te quedaste sin garlic?',
+    );
+    await expect(reopened).toHaveAttribute('aria-labelledby', titleIds[0]!);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(triggers[0]!).toBeFocused();
   });
 }

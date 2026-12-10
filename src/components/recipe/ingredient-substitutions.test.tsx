@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render as rtlRender, screen, within } from '@testing-library/react';
+import { cleanup, render as rtlRender, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
@@ -104,7 +104,8 @@ describe('IngredientSubstitutions dialog names (#1193)', () => {
     );
   });
 
-  it('associates simultaneous repeated and different instances with their own titles', async () => {
+  it('keeps coexisting ordinary and flagged title references independent and stable', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
     render(
       <>
         <IngredientSubstitutions item="egg" />
@@ -120,11 +121,10 @@ describe('IngredientSubstitutions dialog names (#1193)', () => {
       }),
     ];
 
+    const titleIds: string[] = [];
     for (const [index, trigger] of triggers.entries()) {
-      fireEvent.click(trigger);
-      expect(await screen.findAllByRole('dialog')).toHaveLength(index + 1);
-    }
-    const titleIds = triggers.map((trigger, index) => {
+      await user.click(trigger);
+      expect(await screen.findAllByRole('dialog')).toHaveLength(1);
       const dialogId = trigger.getAttribute('aria-controls');
       expect(dialogId).toBeTruthy();
       const dialog = document.getElementById(dialogId!)!;
@@ -136,9 +136,23 @@ describe('IngredientSubstitutions dialog names (#1193)', () => {
       expect(title.id).not.toBe('');
       expect(dialog).toHaveAttribute('aria-labelledby', title.id);
       expect(document.getElementById(title.id)).toBe(title);
-      return title.id;
-    });
+      const elements = [...document.querySelectorAll('[id]')];
+      expect(elements.filter(({ id }) => id === title.id)).toHaveLength(1);
+      expect(dialog).not.toHaveAttribute('aria-modal', 'true');
+      titleIds.push(title.id);
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus();
+    }
     expect(new Set(titleIds).size).toBe(3);
+    await user.click(triggers[0]!);
+    expect(await screen.findByRole('dialog', { name: 'Out of egg?' })).toHaveAttribute(
+      'aria-labelledby',
+      titleIds[0],
+    );
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(triggers[0]).toHaveFocus();
     expect(applyMock).not.toHaveBeenCalled();
   });
 });
