@@ -31,7 +31,8 @@ export function ReadAloudButton({
 }) {
   const t = useTranslations('recipe');
   const reduced = useReducedMotion();
-  const { supported, status, index, play, pause, stop, replay, next, previous } =
+  const errorId = React.useId();
+  const { supported, status, index, error, play, pause, stop, replay, next, previous } =
     useReadAloud(steps);
 
   // Outline the step currently being read and bring it into view.
@@ -86,10 +87,24 @@ export function ReadAloudButton({
           <Pause aria-hidden="true" /> {t('readAloud.pause')}
         </Button>
       ) : (
-        <Button type="button" variant={active ? 'default' : 'outline'} onClick={play}>
+        <Button
+          type="button"
+          variant={active ? 'default' : 'outline'}
+          onClick={play}
+          aria-describedby={error ? errorId : undefined}
+        >
           <Play aria-hidden="true" />
-          {status === 'paused' ? t('readAloud.resume') : t('readAloud.start')}
+          {status === 'paused'
+            ? t('readAloud.resume')
+            : error
+              ? t('readAloud.retry')
+              : t('readAloud.start')}
         </Button>
+      )}
+      {error && (
+        <p id={errorId} role="alert" className="w-full text-sm text-destructive">
+          {t('readAloud.error')}
+        </p>
       )}
 
       {active && (
