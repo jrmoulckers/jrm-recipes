@@ -54,7 +54,7 @@ describe('app error boundary', () => {
     );
 
     expect(
-      screen.getByRole('heading', { name: 'Etwas ist schiefgelaufen', exact: true }),
+      screen.getByRole('heading', { name: 'Etwas ist schiefgelaufen' }),
     ).toBeVisible();
   });
 });
