@@ -39,10 +39,9 @@ describe('HeaderSettingsMenu accessible name (#1197)', () => {
       </IntlWrapper>,
     );
 
-    await user.click(screen.getByRole('button', { name: messages.nav.settings, exact: true }));
+    await user.click(screen.getByRole('button', { name: messages.nav.settings }));
     const dialog = await screen.findByRole('dialog', {
       name: messages.nav.settings,
-      exact: true,
     });
     const title = within(dialog).getByText(messages.nav.settings, { exact: true });
 
@@ -55,7 +54,6 @@ describe('HeaderSettingsMenu accessible name (#1197)', () => {
       expect(
         within(dialog).getByRole('button', {
           name: messages.profile.preferences[key],
-          exact: true,
         }),
       ).toBeVisible();
     }
@@ -76,12 +74,10 @@ describe('HeaderSettingsMenu accessible name (#1197)', () => {
 
     const englishTrigger = screen.getByRole('button', {
       name: enMessages.nav.settings,
-      exact: true,
     });
     await user.click(englishTrigger);
     const englishDialog = await screen.findByRole('dialog', {
       name: enMessages.nav.settings,
-      exact: true,
     });
     const englishTitleId = within(englishDialog).getByText(enMessages.nav.settings, {
       exact: true,
@@ -92,10 +88,9 @@ describe('HeaderSettingsMenu accessible name (#1197)', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(englishTrigger).toHaveFocus();
 
-    await user.click(screen.getByRole('button', { name: deMessages.nav.settings, exact: true }));
+    await user.click(screen.getByRole('button', { name: deMessages.nav.settings }));
     const germanDialog = await screen.findByRole('dialog', {
       name: deMessages.nav.settings,
-      exact: true,
     });
     const germanTitle = within(germanDialog).getByText(deMessages.nav.settings, {
       exact: true,
@@ -109,7 +104,6 @@ describe('HeaderSettingsMenu accessible name (#1197)', () => {
     await user.click(englishTrigger);
     const reopened = await screen.findByRole('dialog', {
       name: enMessages.nav.settings,
-      exact: true,
     });
     expect(reopened).toHaveAttribute('aria-labelledby', englishTitleId);
     expect(within(reopened).getByText(enMessages.nav.settings, { exact: true })).toHaveAttribute(
