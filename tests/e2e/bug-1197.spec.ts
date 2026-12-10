@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import enMessages from '../../src/messages/en.json';
+import enMessages from '../../src/messages/en.json' with { type: 'json' };
 
 test.use({ viewport: { width: 1280, height: 720 }, locale: 'en-US' });
 
