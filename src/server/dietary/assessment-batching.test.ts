@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+vi.mock('next/cache', () => ({
+  unstable_cache: <A extends unknown[], R>(fn: (...args: A) => R) => fn,
+}));
 
 const { dbMock, ingredientWhere } = vi.hoisted(() => {
   const ingredientWhere = vi.fn().mockResolvedValue([]);
@@ -24,9 +27,13 @@ const { dbMock, ingredientWhere } = vi.hoisted(() => {
   };
 });
 
-vi.mock('~/server/db', () => ({ db: dbMock }));
+vi.mock('~/server/db', () => ({ db: dbMock, isDbConfigured: () => true }));
 
+import { dietaryIngredientFingerprint } from '~/lib/dietary-fingerprint';
+import { dietaryRulesetVersion } from '~/lib/dietary-rules';
+import { listPublicRecipes } from '~/server/recipes/queries';
 import { loadDietaryAssessmentReadBatch } from './assessments';
+import { attachCardDietaryData } from './presentation';
 
 const recipeIds = Array.from({ length: 120 }, (_, index) => `recipe_${index}`);
 
@@ -49,6 +56,83 @@ beforeEach(() => {
 });
 
 describe('loadDietaryAssessmentReadBatch', () => {
+  it.each([null, 'viewer_1'])(
+    'omits a recipe disappearing after public-list selection without losing survivors for actor %s',
+    async (actorId) => {
+      const survivor = {
+        id: 'survivor',
+        title: 'Milk soup',
+        authorId: 'author_1',
+        visibility: 'public',
+        groupId: null,
+        dietaryFlags: [],
+      };
+      const emptyRecipe = { ...survivor, id: 'empty_recipe', title: 'Empty draft' };
+      const vanished = { ...survivor, id: 'vanished', dietaryFlags: ['dairy-free'] };
+      const ingredient = {
+        ingredientId: 'milk_1',
+        item: 'milk',
+        amount: null,
+        amountMax: null,
+        unit: null,
+        prep: null,
+        linkedFood: null,
+      };
+      dbMock.query.recipes.findMany
+        .mockResolvedValueOnce([survivor, vanished, emptyRecipe])
+        .mockResolvedValue([survivor, emptyRecipe]);
+      ingredientWhere.mockResolvedValue([{ ...ingredient, recipeId: survivor.id }]);
+      dbMock.query.dietaryAssessments.findMany.mockResolvedValue([
+        {
+          recipeId: survivor.id,
+          scope: 'canonical',
+          profileId: null,
+          ruleId: 'allergen:dairy',
+          source: 'deterministic',
+          verdict: 'conflicts',
+          confidence: 'high',
+          ingredientFingerprint: dietaryIngredientFingerprint([ingredient]),
+          rulesetVersion: dietaryRulesetVersion(),
+          evidence: [{ ingredientId: ingredient.ingredientId, finding: 'present' }],
+        },
+      ]);
+
+      const selected = await listPublicRecipes();
+      expect(selected.items.map((row) => row.id)).toEqual([
+        survivor.id,
+        vanished.id,
+        emptyRecipe.id,
+      ]);
+      const cards = await attachCardDietaryData(selected.items, actorId);
+
+      expect(cards.map((row) => row.id)).toEqual([survivor.id, emptyRecipe.id]);
+      expect(cards[0]).toMatchObject({
+        title: survivor.title,
+        dietary: {
+          ingredients: actorId ? [{ id: ingredient.ingredientId, name: 'milk' }] : [],
+          assessments: [
+            {
+              ruleId: 'allergen:dairy',
+              verdict: 'conflicts',
+              recognizedIngredients: 1,
+              totalIngredients: 1,
+              attentionIngredients: actorId
+                ? [{ ingredientId: ingredient.ingredientId, name: 'milk', kind: 'conflict' }]
+                : [],
+            },
+          ],
+        },
+      });
+      expect(cards[1]).toMatchObject({
+        title: emptyRecipe.title,
+        dietary: { ingredients: [], assessments: [] },
+      });
+      expect(dbMock.query.recipes.findMany).toHaveBeenCalledTimes(3);
+      expect(dbMock.query.dietaryAssessments.findMany).toHaveBeenCalledTimes(1);
+      expect(dbMock.select).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('loads a signed-in 120-card result set with a fixed seven queries', async () => {
     const batch = await loadDietaryAssessmentReadBatch(recipeIds, 'viewer_1');
 
