@@ -13,7 +13,12 @@ test.beforeEach(async ({ page }) => {
   const path = await gotoSeededRecipe(page);
   expect(path, 'This regression requires the existing seeded E2E database').not.toBeNull();
   await page.getByRole('tab', { name: 'Timeline', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Compare recipe versions' })).toBeVisible();
+  const comparison = page.getByRole('region', { name: 'Compare recipe versions' });
+  await expect(comparison).toBeVisible();
+  const from = comparison.getByRole('combobox', { name: 'Compare from version' });
+  await from.click();
+  await page.getByRole('option', { name: 'v1 · Created', exact: true }).click();
+  await expect(from).toContainText('v1 · Created');
 });
 
 for (const side of ['from', 'to']) {
