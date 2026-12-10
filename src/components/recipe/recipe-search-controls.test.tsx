@@ -1,6 +1,12 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createTranslator } from 'next-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { SUPPORTED_LOCALES } from '~/config/i18n';
+import arMessages from '~/messages/ar.json';
+import deMessages from '~/messages/de.json';
+import enMessages from '~/messages/en.json';
+import esMessages from '~/messages/es.json';
 import { parseRecipeSearch } from '~/server/recipes/search';
 import { IntlWrapper } from '~/test/intl';
 import { RecipeSearchControls } from './recipe-search-controls';
@@ -150,4 +156,92 @@ describe('RecipeSearchControls search stability (#1171)', () => {
     pause();
     expect(navigation.push).toHaveBeenCalledTimes(2);
   });
+});
+
+describe('RecipeSearchControls filter purpose names (#1195)', () => {
+  const catalogs = { en: enMessages, es: esMessages, de: deMessages, ar: arMessages };
+
+  it.each(SUPPORTED_LOCALES)(
+    'keeps all seven %s selector names distinct as selected values change',
+    (locale) => {
+      const messages = catalogs[locale];
+      const t = createTranslator({ locale, messages, namespace: 'recipeSearch' });
+      const fieldNames = [
+        t('field.difficulty'),
+        t('field.maxTime'),
+        t('field.safeFor'),
+        t('field.family'),
+        t('field.minProtein'),
+        t('field.maxCalories'),
+        t('field.maxCarbs'),
+      ];
+      const macroNames = [t('field.minProtein'), t('field.maxCalories'), t('field.maxCarbs')];
+      function localizedControls() {
+        return (
+          <IntlWrapper locale={locale} messages={messages}>
+            <RecipeSearchControls
+              search={parseRecipeSearch(Object.fromEntries(new URLSearchParams(navigation.query)))}
+              facets={{
+                meals: [{ slug: 'dinner', name: 'Dinner', count: 1 }],
+                cuisines: [{ value: 'Italian', count: 1 }],
+                tags: [{ slug: 'kid-friendly', name: 'Kid-friendly', count: 1 }],
+              }}
+              members={[{ id: 'member-fixture', name: 'Member fixture' }]}
+              groups={[{ id: 'group-fixture', name: 'Family fixture' }]}
+              signedIn
+            />
+          </IntlWrapper>
+        );
+      }
+
+      navigation.query = 'maxTime=15&sort=quickest';
+      const { rerender } = render(localizedControls());
+      const selector = (name: string) => screen.getByRole('combobox', { name });
+      function expectPurposeNames() {
+        expect(new Set(fieldNames).size).toBe(7);
+        for (const name of fieldNames) {
+          expect(screen.getAllByRole('combobox', { name })).toHaveLength(1);
+        }
+        expect(selector(t('field.sort'))).toBeVisible();
+        expect(screen.getByRole('searchbox', { name: t('searchLabel') })).toBeVisible();
+        expect(screen.getByRole('searchbox', { name: t('ingredientAria') })).toBeVisible();
+        expect(screen.getByRole('switch', { name: t('onlyMyRecipes') })).toBeVisible();
+        for (const label of [
+          t('field.meal'),
+          t('field.cuisine'),
+          t('field.tag'),
+          t('field.dietary'),
+        ]) {
+          const name = t('facetAriaEmpty', { label });
+          expect(screen.getByRole('button', { name })).toBeVisible();
+        }
+      }
+
+      expectPurposeNames();
+      for (const name of macroNames) {
+        expect(selector(name)).toHaveTextContent(t('anyAmount'));
+      }
+      expect(selector(t('field.difficulty'))).toHaveTextContent(t('anyLevel'));
+      expect(selector(t('field.maxTime'))).toHaveTextContent(t('minutesOrLess', { minutes: 15 }));
+      expect(selector(t('field.safeFor'))).toHaveTextContent(t('anyone'));
+      expect(selector(t('field.family'))).toHaveTextContent(t('anyFamily'));
+
+      navigation.query =
+        'difficulty=easy&maxTime=30&safeFor=member-fixture&group=group-fixture&minProtein=20&maxCalories=400&maxCarbs=30&sort=quickest';
+      rerender(localizedControls());
+      expectPurposeNames();
+      for (const [name, value] of [
+        [t('field.difficulty'), messages.recipeDetail.difficulty.easy],
+        [t('field.maxTime'), t('minutesOrLess', { minutes: 30 })],
+        [t('field.safeFor'), 'Member fixture'],
+        [t('field.family'), 'Family fixture'],
+        [t('field.minProtein'), t('macroOption.minProtein', { amount: 20 })],
+        [t('field.maxCalories'), t('macroOption.maxCalories', { amount: 400 })],
+        [t('field.maxCarbs'), t('macroOption.maxCarbs', { amount: 30 })],
+      ] as const) {
+        expect(selector(name)).toHaveTextContent(value);
+      }
+      expect(navigation.push).not.toHaveBeenCalled();
+    },
+  );
 });
