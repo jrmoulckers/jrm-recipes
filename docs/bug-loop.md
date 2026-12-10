@@ -26,6 +26,10 @@ the expected behavior. A requested fix is a hypothesis, not a substitute for dia
 4. Run the selected local gate, push, open the linked PR, and watch **Quality gate**
    and mergeability. Self-merge only a PR opened in this session after every
    required check passes. Do not modify settings, secrets, or deployment gates.
+   When the user explicitly permits complete GitHub-side validation, the
+   [CI-first option](../AGENTS.md#ci-first-verification) may change verification venue
+   and publication ordering without selecting the fast lane or waiving any check,
+   counterfactual proof, or human hold.
 5. Observe the existing Vercel deployment and
    [deployment watcher](../.github/workflows/deploy-watch.yml). Require production
    `/api/health` to report the deployed commit SHA, `status=ok`, and `db=ok`.
