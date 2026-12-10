@@ -48,7 +48,7 @@ export function RecipeActionsMenu({
       <PopoverContent
         align="end"
         className={cn(
-          'flex w-60 flex-col gap-1 p-1.5',
+          'flex max-h-[var(--radix-popover-content-available-height)] w-60 flex-col gap-1 overflow-y-auto overscroll-contain p-1.5 [&>*]:shrink-0',
           // Normalize the heterogeneous child buttons/links into consistent,
           // full-width menu rows without touching the child components. The
           // deep selectors reach the <button>/<a> each action renders, even
