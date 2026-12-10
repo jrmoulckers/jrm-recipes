@@ -100,11 +100,15 @@ describe('IngredientsPanel piece-count drafts', () => {
     'suppresses the target for invalid draft %s and recovers without changing batch weight',
     async (draft) => {
       const user = userEvent.setup();
-      render(
+      const { container } = render(
         <IngredientsPanel ingredients={pieceIngredients} baseServings={4} servingsNoun="pieces" />,
       );
       const count = screen.getByRole('spinbutton', { name: 'Number of pieces' });
+      const error = container.querySelector('p[aria-live="polite"][aria-atomic="true"]');
 
+      expect(error).toBeEmptyDOMElement();
+      expect(error).toHaveClass('sr-only');
+      expect(error).not.toHaveClass('w-full');
       expect(screen.getByText('= 164 g each')).toBeInTheDocument();
       await user.type(count, '8');
       expect(screen.getByText('= 82 g each')).toBeInTheDocument();
@@ -116,6 +120,8 @@ describe('IngredientsPanel piece-count drafts', () => {
       expect(count).toHaveAttribute('aria-invalid', 'true');
       expect(count).toHaveAccessibleDescription('Enter a whole number of pieces, at least 1.');
       expect(screen.getByText('Enter a whole number of pieces, at least 1.')).toBeVisible();
+      expect(error).toHaveClass('w-full');
+      expect(error).not.toHaveClass('sr-only');
       expect(screen.getByText('656 g')).toBeInTheDocument();
 
       await user.clear(count);
@@ -123,6 +129,9 @@ describe('IngredientsPanel piece-count drafts', () => {
       expect(screen.getByText('= 219 g each')).toBeInTheDocument();
       expect(count).not.toHaveAttribute('aria-invalid', 'true');
       expect(count).not.toHaveAttribute('aria-describedby');
+      expect(error).toBeEmptyDOMElement();
+      expect(error).toHaveClass('sr-only');
+      expect(error).not.toHaveClass('w-full');
 
       await user.clear(count);
       expect(screen.getByText('= 164 g each')).toBeInTheDocument();
@@ -366,6 +375,51 @@ describe('IngredientsPanel Scale to target bounds (#1180)', () => {
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     expect(screen.getByRole('button', { name: /150\s*g\s*spaghetti/ })).toBeInTheDocument();
   });
+});
+
+describe('IngredientsPanel servings action reflow (#1214)', () => {
+  it.each(['ltr', 'rtl'])(
+    'keeps optional actions and scaling behavior in the wrapping cluster (%s)',
+    async (dir) => {
+      const user = userEvent.setup();
+      render(
+        <div dir={dir}>
+          <IngredientsPanel
+            ingredients={ingredients}
+            baseServings={4}
+            servingsNoun="generous family portions"
+          />
+        </div>,
+      );
+
+      const more = screen.getByRole('button', { name: 'More servings' });
+      const cluster = more.parentElement!;
+      expect(cluster).toHaveClass('flex-wrap');
+      expect(within(cluster).getByText('generous family portions')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument();
+      const metric = screen.getByRole('button', { name: 'Metric' });
+      await user.click(metric);
+      more.focus();
+      await user.keyboard('{Enter}{Enter}');
+      expect(screen.getByRole('button', { name: /300 g\s*flour/ })).toBeInTheDocument();
+      expect(within(cluster).getByRole('button', { name: 'Reset' })).toBeEnabled();
+
+      const bakers = within(cluster).getByRole('button', { name: "Baker's %" });
+      await user.click(bakers);
+      expect(bakers).toHaveAttribute('aria-pressed', 'true');
+      await user.click(bakers);
+      await user.click(within(cluster).getByRole('button', { name: 'Fewer servings' }));
+      expect(screen.getByRole('button', { name: /250 g\s*flour/ })).toBeInTheDocument();
+      await user.click(within(cluster).getByRole('button', { name: 'Scale to…' }));
+      await user.type(screen.getByRole('spinbutton', { name: 'Target amount' }), '400');
+      await user.click(screen.getByRole('button', { name: 'Apply' }));
+      expect(screen.getByRole('button', { name: /400 g\s*flour/ })).toBeInTheDocument();
+      await user.click(within(cluster).getByRole('button', { name: 'Reset' }));
+      expect(screen.getByRole('button', { name: /200 g\s*flour/ })).toBeInTheDocument();
+      expect(metric).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe('IngredientsPanel fractional egg scaling', () => {
