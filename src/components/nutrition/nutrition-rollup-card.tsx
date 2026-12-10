@@ -75,6 +75,7 @@ export async function NutritionRollUpCard({
   className?: string;
 }) {
   const t = await getTranslations('nutritionRollup');
+  const nutrientName = await getTranslations('recipeEditor.nutrition');
   const locale = await getLocale();
   if (!hasRollUp(rollUp)) return null;
 
@@ -170,7 +171,7 @@ export async function NutritionRollUpCard({
                   row.key === 'calories' ? 'text-foreground' : 'text-muted-foreground',
                 )}
               >
-                {row.label}
+                {nutrientName(row.key)}
               </dt>
               <dd className="flex items-baseline gap-3 text-sm tabular-nums">
                 <span>
@@ -270,7 +271,7 @@ export async function NutritionRollUpCard({
                                   )}
                                 >
                                   <dt className="text-sm text-muted-foreground">
-                                    {comparison.label}
+                                    {nutrientName(comparison.key)}
                                   </dt>
                                   <dd className="text-end text-sm tabular-nums">
                                     <span className="font-semibold">{comparison.percent}%</span>

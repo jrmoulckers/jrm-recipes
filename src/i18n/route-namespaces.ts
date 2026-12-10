@@ -97,6 +97,7 @@ export const ROUTE_NAMESPACES: Readonly<Record<string, readonly string[]>> = {
     'recipe',
     'recipeCreators',
     'recipeDetail',
+    'recipeEditor',
     'saveToCollection',
     'share',
     'shopping',
@@ -130,6 +131,7 @@ export const ROUTE_NAMESPACES: Readonly<Record<string, readonly string[]>> = {
     'recipe',
     'recipeCreators',
     'recipeDetail',
+    'recipeEditor',
     'saveToCollection',
     'share',
     'shopping',
@@ -143,6 +145,7 @@ export const ROUTE_NAMESPACES: Readonly<Record<string, readonly string[]>> = {
     'ingredientsDrawer',
     'ingredientsPanel',
     'nutritionPanel',
+    'recipeEditor',
   ],
   '/recipes/:/:/edit': [
     'billing',
