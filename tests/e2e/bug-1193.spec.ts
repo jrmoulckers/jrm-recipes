@@ -36,8 +36,7 @@ for (const locale of ['en', 'es'] as const) {
         await title.evaluate(
           (element) =>
             document.getElementById(element.id) === element &&
-            [...document.querySelectorAll('[id]')].filter(({ id }) => id === element.id)
-              .length === 1,
+            [...document.querySelectorAll('[id]')].filter(({ id }) => id === element.id).length === 1,
         ),
       ).toBe(true);
       titleIds.push(titleId!);
@@ -74,6 +73,18 @@ for (const locale of ['en', 'es'] as const) {
     const triggers = triggerNames.map((name) => page.getByRole('button', { name, exact: true }));
     for (const trigger of triggers) await expect(trigger).toHaveCount(1);
 
+    await triggers[0]!.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    await expect(
+      page.getByRole('dialog').getByText(
+        locale === 'en' ? 'Out of garlic?' : '¿Te quedaste sin garlic?',
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
     // Activate actual openers in one task; keyboard and outside-focus behavior is covered above.
     await page.getByRole('button').evaluateAll(
       (buttons, names) => {
@@ -109,8 +120,7 @@ for (const locale of ['en', 'es'] as const) {
         await title.evaluate(
           (element) =>
             document.getElementById(element.id) === element &&
-            [...document.querySelectorAll('[id]')].filter(({ id }) => id === element.id)
-              .length === 1,
+            [...document.querySelectorAll('[id]')].filter(({ id }) => id === element.id).length === 1,
         ),
       ).toBe(true);
       dialogIds.push(dialogId!);
