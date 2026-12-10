@@ -23,11 +23,9 @@ async function expectSelectedPanel(page: Page, tab: Locator) {
     const identifiedElements = [...document.querySelectorAll('[id]')];
     return {
       triggerUnique:
-        trigger.id !== '' &&
-        identifiedElements.filter((node) => node.id === trigger.id).length === 1,
+        trigger.id !== '' && identifiedElements.filter((node) => node.id === trigger.id).length === 1,
       panelUnique:
-        target !== null &&
-        identifiedElements.filter((node) => node.id === target.id).length === 1,
+        target !== null && identifiedElements.filter((node) => node.id === target.id).length === 1,
       panelRole: target?.getAttribute('role'),
       panelId: target?.id,
       labelsResolve: labels.length > 0 && labels.every((label) => label !== null),
@@ -46,7 +44,7 @@ async function expectSelectedPanel(page: Page, tab: Locator) {
   await expect(panel).toHaveAccessibleName(association.triggerText!);
 }
 
-test('all four recipe tabs have reciprocal DOM associations after native activation (#1250)', async ({
+test('recipe tabs keep reciprocal DOM associations through native activation (#1250)', async ({
   page,
   context,
   baseURL,
