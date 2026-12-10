@@ -50,7 +50,9 @@ export function OfflineStorageMenu({ label }: { label?: string } = {}) {
   const [open, setOpen] = React.useState(false);
   const [estimate, setEstimate] = React.useState<StorageEstimateResult | null>(null);
   const [clearing, setClearing] = React.useState(false);
-  const [cleared, setCleared] = React.useState(false);
+  const [clearStatus, setClearStatus] = React.useState<
+    'cleared' | 'clearFailed' | 'clearPartial' | 'clearUnavailable' | null
+  >(null);
 
   const refresh = React.useCallback(async () => {
     setEstimate(await estimateOfflineStorage(storageManager()));
@@ -58,24 +60,36 @@ export function OfflineStorageMenu({ label }: { label?: string } = {}) {
 
   React.useEffect(() => {
     if (!open) return;
-    setCleared(false);
+    setClearStatus(null);
     void refresh();
     // Best-effort: ask for durable storage while the user is thinking about it.
     void requestPersistentStorage(storageManager());
   }, [open, refresh]);
 
   const clear = React.useCallback(async () => {
+    setClearStatus(null);
     setClearing(true);
     try {
-      await clearAppCaches(cacheStorage(), APP_RUNTIME_CACHE_NAMES);
-      setCleared(true);
+      const result = await clearAppCaches(cacheStorage(), APP_RUNTIME_CACHE_NAMES);
+      setClearStatus(
+        !result.supported
+          ? 'clearUnavailable'
+          : result.failures.length > 0
+            ? result.removed > 0
+              ? 'clearPartial'
+              : 'clearFailed'
+            : 'cleared',
+      );
       await refresh();
+    } catch {
+      setClearStatus('clearFailed');
     } finally {
       setClearing(false);
     }
   }, [refresh]);
 
   const supported = estimate?.supported ?? false;
+  const clearFailed = clearStatus !== null && clearStatus !== 'cleared';
   const percent = estimate ? Math.round(estimate.ratio * 100) : 0;
 
   return (
@@ -145,16 +159,19 @@ export function OfflineStorageMenu({ label }: { label?: string } = {}) {
               className="justify-center"
             >
               <Trash2 className={cn('size-4', clearing && 'animate-pulse')} />
-              {clearing ? t('clearing') : t('clear')}
+              {clearing ? t('clearing') : clearFailed ? t('retryClear') : t('clear')}
             </Button>
-            {cleared && (
+            {clearStatus && (
               <p
-                role="status"
-                aria-live="polite"
-                className="inline-flex items-center gap-1.5 text-sm text-success"
+                role={clearFailed ? 'alert' : 'status'}
+                aria-live={clearFailed ? 'assertive' : 'polite'}
+                className={cn(
+                  'inline-flex items-center gap-1.5 text-sm',
+                  clearFailed ? 'text-destructive' : 'text-success',
+                )}
               >
-                <Check className="size-4" />
-                {t('cleared')}
+                {!clearFailed && <Check className="size-4" />}
+                {t(clearStatus)}
               </p>
             )}
           </div>
