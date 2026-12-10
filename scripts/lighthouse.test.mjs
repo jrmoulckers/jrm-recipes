@@ -226,7 +226,11 @@ describe('private Lighthouse runner', () => {
     expect(dependencies.warn).toHaveBeenCalledWith(
       'Chrome version probe failed; no raw output retained',
     );
-    expect(JSON.parse(dependencies.save.mock.calls.at(-1)[1])).toMatchObject({
+    const diagnostics = dependencies.save.mock.calls.filter(
+      ([path]) => path === resolve(config.upload.outputDir, 'chrome-startup.json'),
+    );
+    expect(diagnostics).toHaveLength(2);
+    expect(JSON.parse(diagnostics.at(-1)[1])).toMatchObject({
       executable: 'selected-chrome',
       versionStatus: 'unavailable',
       stage: 'launched',
