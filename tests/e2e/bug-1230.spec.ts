@@ -117,7 +117,7 @@ for (const locale of SUPPORTED_LOCALES) {
       .click();
     await expect(page).toHaveURL(
       (url) =>
-        url.searchParams.getAll('diet').join(',') === 'dairy-free,vegan' &&
+        url.searchParams.getAll('diet').join(',') === 'vegan,dairy-free' &&
         url.searchParams.get('q') === 'soup',
     );
     for (const diet of ['dairy-free', 'vegan'] as const) {

@@ -93,7 +93,7 @@ describe.each(SUPPORTED_LOCALES)('dietary active chips in %s (#1230)', (locale) 
           name: `${t('chip.diet', { value: catalog.classificationNames.vegetarian })}${t('removeFilter')}`,
         }),
       );
-      expect(lastParams().getAll('diet')).toEqual(['dairy-free', 'vegan']);
+      expect(lastParams().getAll('diet')).toEqual(['vegan', 'dairy-free']);
       expect(lastParams().get('dietMatch')).toBe(mode);
       expect(lastParams().get('q')).toBe('soup');
       expect(lastParams().get('maxTime')).toBe('30');
