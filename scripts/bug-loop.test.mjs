@@ -314,7 +314,8 @@ describe('test execution and production wiring', () => {
       expect(collection.status, collection.stderr).toBe(exitCode || 1);
       expect(invoke('retain').status).toBe(1);
       const report = join(root, 'playwright-report');
-      expect(JSON.parse(readFileSync(join(report, 'discovery.status.json'), 'utf8'))).toMatchObject({
+      const status = JSON.parse(readFileSync(join(report, 'discovery.status.json'), 'utf8'));
+      expect(status).toMatchObject({
         command,
         state,
         exitCode,
@@ -322,9 +323,8 @@ describe('test execution and production wiring', () => {
         ...(state === 'validation-failed' ? { error: { message: expect.any(String) } } : {}),
       });
       expect(readFileSync(join(report, 'discovery.pending.json'))).toEqual(Buffer.from(payload));
-      expect(readFileSync(join(report, 'discovery.stderr.log'))).toEqual(
-        Buffer.from('raw-stderr\r\n'),
-      );
+      const stderr = readFileSync(join(report, 'discovery.stderr.log'));
+      expect(stderr).toEqual(Buffer.from('raw-stderr\r\n'));
       expect(existsSync(join(report, 'discovery.json'))).toBe(false);
     }
     const absentCommand = join(root, 'missing-collection-command');

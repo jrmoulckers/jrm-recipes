@@ -526,13 +526,6 @@ jobs:
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Prepare controlled collection failure for issue 1279
-        run: |
-          cat > tests/e2e/collection-1279-probe.spec.ts <<'PROBE'
-          process.stderr.write('collection-1279-ci-probe-stderr\n');
-          throw new Error('collection-1279-ci-probe-import-failure');
-          PROBE
-
       - name: Collect full Playwright discovery
         run: |
           node scripts/playwright-discovery.mjs collect -- pnpm exec playwright test --list --reporter=json
