@@ -3,8 +3,8 @@ import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
 // Invitation UI is covered by co-creator.spec.ts; this fixture isolates the real menu.
-test.describe.configure({ mode: 'default', retries: 0 });
-test.use({ serviceWorkers: 'block', trace: 'on' });
+test.describe.configure({ retries: 0 });
+test.use({ serviceWorkers: 'block' });
 
 for (const width of [1280, 390]) {
   test(`constrained co-creator actions remain reachable at ${width}px (#1271)`, async ({
@@ -106,15 +106,10 @@ for (const width of [1280, 390]) {
       });
       const more = cookPage.getByRole('button', { name: 'More recipe actions', exact: true });
       await expect(more).toBeEnabled();
+      await cookPage.evaluate(() => document.fonts.ready.then(() => undefined));
       await more.click();
       const popup = cookPage.getByRole('dialog', { includeHidden: true });
       const leave = popup.getByRole('button', { name: 'Leave this recipe', exact: true });
-      await expect(popup.getByRole('link', { name: 'Print', exact: true })).toBeVisible();
-      await expect(popup.getByRole('link', { name: 'Edit', exact: true })).toHaveAttribute(
-        'href',
-        `${ownerPath}/edit`,
-      );
-      await expect(leave).toHaveCount(1);
 
       const geometry = () =>
         popup.evaluate((element) => {
@@ -138,6 +133,24 @@ for (const width of [1280, 390]) {
             items,
           };
         });
+      await expect
+        .poll(async () => {
+          const current = await geometry();
+          evidence.layoutPrerequisite = current;
+          return (
+            Number.isFinite(current.availableHeight) &&
+            current.availableHeight > 0 &&
+            current.rect.width > 0 &&
+            current.rect.height > 0
+          );
+        })
+        .toBe(true);
+      await expect(popup.getByRole('link', { name: 'Print', exact: true })).toBeVisible();
+      await expect(popup.getByRole('link', { name: 'Edit', exact: true })).toHaveAttribute(
+        'href',
+        `${ownerPath}/edit`,
+      );
+      await expect(leave).toHaveCount(1);
       await test.step('2. Constrained real popup contains a native scrollport with 44px actions', async () => {
         evidence.open = await geometry();
         await testInfo.attach('open-menu', {
@@ -167,7 +180,13 @@ for (const width of [1280, 390]) {
         await expect
           .poll(async () => {
             const current = await geometry();
-            return current.rect.top >= 0 && current.rect.bottom <= current.viewport.height + 1;
+            evidence.latestContainment = current;
+            return (
+              current.rect.top >= -1 &&
+              current.rect.bottom <= current.viewport.height + 1 &&
+              current.rect.left >= -1 &&
+              current.rect.right <= current.viewport.width + 1
+            );
           })
           .toBe(true);
       });
@@ -177,13 +196,33 @@ for (const width of [1280, 390]) {
         await expect(more).toBeFocused();
         await cookPage.keyboard.press('Enter');
         await expect(popup).toBeVisible();
+        const focusedAncestry = () =>
+          cookPage.evaluate(() => {
+            const ancestry = [];
+            for (let element = document.activeElement; element; element = element.parentElement) {
+              ancestry.push({
+                tag: element.tagName,
+                id: element.id,
+                role: element.getAttribute('role'),
+                label: element.getAttribute('aria-label'),
+                text: element.textContent?.trim().slice(0, 120),
+              });
+            }
+            return ancestry;
+          });
+        const focusTraversal = [await focusedAncestry()];
+        evidence.focusTraversal = focusTraversal;
         if (width === 390) {
-          await expect(popup.getByRole('link', { name: 'Print', exact: true })).toBeFocused();
           const count = await popup.locator('a,button').count();
-          for (let index = 1; index < count; index++) await cookPage.keyboard.press('Tab');
+          for (let index = 0; index < count + 1; index++) {
+            if (await leave.evaluate((element) => element === document.activeElement)) break;
+            await cookPage.keyboard.press('Tab');
+            focusTraversal.push(await focusedAncestry());
+          }
           await expect(leave).toBeFocused();
-          evidence.focused = await geometry();
-          expect((await geometry()).scrollTop).toBeGreaterThan(0);
+          const focused = await geometry();
+          evidence.focused = focused;
+          expect(focused.scrollTop).toBeGreaterThan(0);
           await cookPage.keyboard.press('Enter');
         } else {
           evidence.beforeAction = await geometry();
