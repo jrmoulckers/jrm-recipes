@@ -13,6 +13,7 @@ export default defineConfig({
   fullyParallel: true,
   // Fail the CI build if a `test.only` is committed by mistake.
   forbidOnly: !!process.env.CI,
+  failOnFlakyTests: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   // Keep the HTML report for local triage of a failed run, and emit GitHub
   // annotations in CI. `open: "never"` keeps the run non-interactive so a failed
