@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -120,18 +120,22 @@ describe('RecipeEditor servings validation (#1224)', () => {
           name: mode === 'edit' ? 'Save changes' : 'Save recipe',
         })[0]!;
 
-        await user.click(save);
+        await act(async () => {
+          await user.click(save);
+        });
 
+        expect(createRecipeAction).not.toHaveBeenCalled();
+        expect(updateRecipeAction).not.toHaveBeenCalled();
         await waitFor(() => expect(field).toHaveAttribute('aria-invalid', 'true'));
         expect(field).toHaveValue(raw);
         await waitFor(() => expect(field).toHaveFocus());
-        expect(createRecipeAction).not.toHaveBeenCalled();
-        expect(updateRecipeAction).not.toHaveBeenCalled();
 
         changeServings('4');
         expect(field).not.toHaveAttribute('aria-invalid');
         expect(document.getElementById('recipe-field-servings-error')).toBeNull();
-        await user.click(save);
+        await act(async () => {
+          await user.click(save);
+        });
 
         if (mode === 'edit') {
           await waitFor(() =>
@@ -153,19 +157,21 @@ describe('RecipeEditor servings validation (#1224)', () => {
       15_000,
     );
 
-    it('passes optional blank, bounds, and accepted numeric forms without changing the draft', async () => {
-      const user = userEvent.setup();
-      renderEditor(mode);
-      fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Pie' } });
-      const action = mode === 'edit' ? updateRecipeAction : createRecipeAction;
-      const save = screen.getAllByRole('button', {
-        name: mode === 'edit' ? 'Save changes' : 'Save recipe',
-      })[0]!;
-
-      for (const [index, { raw, value }] of validDrafts.entries()) {
+    it.each(validDrafts)(
+      'passes optional or valid draft $raw as $value without changing the draft',
+      async ({ raw, value }) => {
+        const user = userEvent.setup();
+        renderEditor(mode);
+        fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Pie' } });
+        const action = mode === 'edit' ? updateRecipeAction : createRecipeAction;
+        const save = screen.getAllByRole('button', {
+          name: mode === 'edit' ? 'Save changes' : 'Save recipe',
+        })[0]!;
         const field = changeServings(raw);
-        await user.click(save);
-        await waitFor(() => expect(action).toHaveBeenCalledTimes(index + 1));
+        await act(async () => {
+          await user.click(save);
+        });
+        await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
         if (mode === 'edit') {
           expect(updateRecipeAction).toHaveBeenLastCalledWith(
             'recipe-1224',
@@ -178,8 +184,9 @@ describe('RecipeEditor servings validation (#1224)', () => {
         }
         expect(field).toHaveValue(raw);
         expect(field).not.toHaveAttribute('aria-invalid');
-      }
-    }, 15_000);
+      },
+      15_000,
+    );
   });
 
   it('previews valid optional values without requiring a title or saving', async () => {
