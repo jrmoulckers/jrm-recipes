@@ -1,13 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as FsModule from 'node:fs';
+import type * as PerfModule from 'node:perf_hooks';
 
 const { write, clock, delivered } = vi.hoisted(() => ({
   write: vi.fn(),
   clock: { now: vi.fn(() => 10), origin: 1000 },
   delivered: [] as string[],
 }));
-vi.mock('node:fs', () => ({ writeSync: write }));
-vi.mock('node:perf_hooks', () => ({
-  performance: { now: clock.now, get timeOrigin() { return clock.origin; } },
+vi.mock('node:fs', async (original) => ({
+  ...(await original<typeof FsModule>()),
+  writeSync: write,
+}));
+vi.mock('node:perf_hooks', async (original) => ({
+  ...(await original<typeof PerfModule>()),
+  performance: {
+    now: clock.now,
+    get timeOrigin() {
+      return clock.origin;
+    },
+  },
 }));
 
 import {
@@ -42,7 +53,9 @@ function records(): CreateCiRecord[] {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
   return { promise, resolve };
 }
 
@@ -65,7 +78,7 @@ afterEach(() => {
 });
 
 describe('bounded create observation', () => {
-  it('returns the identical underlying promise and preserves resolved object identity', async () => {
+  it('preserves the underlying promise and resolved object identity', async () => {
     const original = Promise.resolve(success);
     const run = vi.fn(() => original);
     expect(observeCreateRecipe(input, run)).toBe(original);
@@ -73,8 +86,12 @@ describe('bounded create observation', () => {
     expect(run).toHaveBeenCalledOnce();
     expect(records().filter((r) => r.event === 'recipe_create_ci_phase')).toEqual([
       expect.objectContaining({
-        phase: 'action_entered', outcome: 'reached', fixture: 1180,
-        fixture_nonce: 1234567890123, attribution: 'fixture_candidate', invocation: 1,
+        phase: 'action_entered',
+        outcome: 'reached',
+        fixture: 1180,
+        fixture_nonce: 1234567890123,
+        attribution: 'fixture_candidate',
+        invocation: 1,
       }),
       expect.objectContaining({ phase: 'action_settled', outcome: 'ok', invocation: 1 }),
     ]);
@@ -83,7 +100,9 @@ describe('bounded create observation', () => {
 
   it('off mode never inspects title, initializes context, reads clocks or writes', async () => {
     vi.stubEnv('RECIPE_CREATE_CI_DIAGNOSTICS', undefined);
-    const inspect = vi.fn(() => { throw new Error('CANARY_INSPECTION'); });
+    const inspect = vi.fn(() => {
+      throw new Error('CANARY_INSPECTION');
+    });
     const hostile = new Proxy({}, { getOwnPropertyDescriptor: inspect });
     const original = Promise.resolve(success);
     expect(observeCreateRecipe(hostile, () => original)).toBe(original);
@@ -99,17 +118,24 @@ describe('bounded create observation', () => {
     'rejects the requested venue when %s differs, before title access',
     async (key) => {
       vi.stubEnv(key, 'not-the-ci-venue');
-      const get = vi.fn(() => { throw new Error('CANARY_TITLE'); });
+      const get = vi.fn(() => {
+        throw new Error('CANARY_TITLE');
+      });
       const hostile = Object.defineProperty({}, 'title', { get });
       const run = vi.fn(() => Promise.resolve(success));
       expect(await observeCreateRecipe(hostile, run)).toBe(success);
       expect(await observeCreateRecipe(hostile, run)).toBe(success);
       expect(get).not.toHaveBeenCalled();
       expect(clock.now).not.toHaveBeenCalled();
-      expect(records()).toEqual([{
-        v: 2, coverage: 'prefix_only', event: 'recipe_create_ci_capture',
-        state: 'activation_rejected', reason: 'venue_mismatch',
-      }]);
+      expect(records()).toEqual([
+        {
+          v: 2,
+          coverage: 'prefix_only',
+          event: 'recipe_create_ci_capture',
+          state: 'activation_rejected',
+          reason: 'venue_mismatch',
+        },
+      ]);
     },
   );
 
@@ -141,24 +167,36 @@ describe('bounded create observation', () => {
     expect(delivered.join('')).not.toContain(title);
   });
 
-  it('does not inspect inherited/accessor/nonstring title values or unrelated getters', async () => {
-    const getter = vi.fn(() => { throw new Error('CANARY_GETTER'); });
+  it('does not inspect inherited/accessor titles or unrelated getters', async () => {
+    const getter = vi.fn(() => {
+      throw new Error('CANARY_GETTER');
+    });
     for (const value of [
       Object.create(input),
       Object.defineProperty({}, 'title', { get: getter }),
       { title: 1234567890123 },
       Object.defineProperty({ title: input.title }, 'secret', { get: getter }),
-    ]) await observeCreateRecipe(value, () => Promise.resolve(success));
+    ]) {
+      await observeCreateRecipe(value, () => Promise.resolve(success));
+    }
     expect(getter).not.toHaveBeenCalled();
     const entered = records().filter(
       (r) => r.event === 'recipe_create_ci_phase' && r.phase === 'action_entered',
     );
-    expect(entered.map((r) => 'fixture_nonce' in r ? r.fixture_nonce : undefined))
-      .toEqual([undefined, undefined, undefined, 1234567890123]);
+    expect(entered.map((r) => ('fixture_nonce' in r ? r.fixture_nonce : undefined))).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      1234567890123,
+    ]);
   });
 
   it('isolates T/U/V with V wholly missing; U cannot substitute for missing T', async () => {
-    const holds = [deferred<typeof success>(), deferred<typeof success>(), deferred<typeof success>()];
+    const holds = [
+      deferred<typeof success>(),
+      deferred<typeof success>(),
+      deferred<typeof success>(),
+    ];
     const keys = [1234567890123, 1234567890124, 1234567890125];
     write.mockImplementation((_fd: number, line: Buffer | string) => {
       const text = line.toString();
@@ -166,19 +204,21 @@ describe('bounded create observation', () => {
       if (record.invocation !== 3) delivered.push(text);
       return Buffer.byteLength(line);
     });
-    const pending = keys.map((key, index) => observeCreateRecipe(
-      { title: `E2E target bounds ${key}` },
-      async () => {
+    const pending = keys.map((key, index) =>
+      observeCreateRecipe({ title: `E2E target bounds ${key}` }, async () => {
         await holds[index]!.promise;
         recordCreatePhase(index === 0 ? 'write_returned' : 'nutrition_entered');
         return success;
-      },
-    ));
+      }),
+    );
     holds[1]!.resolve(success);
     await pending[1];
     holds[2]!.resolve(success);
     await pending[2];
-    expect(assessCreateCiEvidence(records(), keys[2]!)).toEqual({ state: 'unknown', reason: 'missing' });
+    expect(assessCreateCiEvidence(records(), keys[2]!)).toEqual({
+      state: 'unknown',
+      reason: 'missing',
+    });
     const before = assessCreateCiEvidence(records(), keys[0]!);
     expect(before.state).toBe('fixture_candidate');
     if (before.state === 'fixture_candidate') {
@@ -189,16 +229,22 @@ describe('bounded create observation', () => {
     const target = assessCreateCiEvidence(records(), keys[0]!);
     expect(target.state).toBe('fixture_candidate');
     if (target.state === 'fixture_candidate') {
-      expect(target.records).toContainEqual(expect.objectContaining({
-        fixture_nonce: keys[0], invocation: 1, phase: 'write_returned',
-      }));
+      expect(target.records).toContainEqual(
+        expect.objectContaining({
+          fixture_nonce: keys[0],
+          invocation: 1,
+          phase: 'write_returned',
+        }),
+      );
       expect(target.records.every((r) => 'invocation' in r && r.invocation === 1)).toBe(true);
     }
     const withoutTarget = records().filter(
       (r) => !('fixture_nonce' in r) || r.fixture_nonce !== keys[0],
     );
-    expect(assessCreateCiEvidence(withoutTarget, keys[0]!))
-      .toEqual({ state: 'unknown', reason: 'missing' });
+    expect(assessCreateCiEvidence(withoutTarget, keys[0]!)).toEqual({
+      state: 'unknown',
+      reason: 'missing',
+    });
   });
 
   it('invalidates an earlier candidate when same-nonce V phase writes disappear', async () => {
@@ -219,73 +265,149 @@ describe('bounded create observation', () => {
     await observeCreateRecipe(input, () => Promise.resolve(success));
     hold.resolve(success);
     await target;
-    expect(records()).toContainEqual(expect.objectContaining({
-      phase: 'write_returned', invocation: 1, attribution: 'ambiguous',
-    }));
+    expect(records()).toContainEqual(
+      expect.objectContaining({
+        phase: 'write_returned',
+        invocation: 1,
+        attribution: 'ambiguous',
+      }),
+    );
     expect(assessCreateCiEvidence(records(), 1234567890123)).toEqual({ state: 'ambiguous' });
   });
 
   it('treats cross-process/origin reuse and explicit duplicate controls as ambiguous', async () => {
     await observeCreateRecipe(input, () => Promise.resolve(success));
     const original = records();
-    const secondProcess = original.map((r) => 'pid' in r ? { ...r, pid: r.pid + 1 } : r);
-    const secondOrigin = original.map((r) => 'origin_ms' in r ? { ...r, origin_ms: r.origin_ms + 1 } : r);
+    const secondProcess = original.map((r) => ('pid' in r ? { ...r, pid: r.pid + 1 } : r));
+    const secondOrigin = original.map((r) =>
+      'origin_ms' in r ? { ...r, origin_ms: r.origin_ms + 1 } : r,
+    );
     for (const other of [secondProcess, secondOrigin]) {
-      expect(assessCreateCiEvidence([...original, ...other], 1234567890123))
-        .toEqual({ state: 'ambiguous' });
+      expect(assessCreateCiEvidence([...original, ...other], 1234567890123)).toEqual({
+        state: 'ambiguous',
+      });
     }
     await observeCreateRecipe(input, () => Promise.resolve(success));
-    expect(records()).toContainEqual(expect.objectContaining({
-      event: 'recipe_create_ci_attribution', reason: 'duplicate_nonce', attribution: 'ambiguous',
-    }));
+    expect(records()).toContainEqual(
+      expect.objectContaining({
+        event: 'recipe_create_ci_attribution',
+        reason: 'duplicate_nonce',
+        attribution: 'ambiguous',
+      }),
+    );
     expect(assessCreateCiEvidence(records(), 1234567890123)).toEqual({ state: 'ambiguous' });
   });
 
-  it.each(['throw', 'short'] as const)('latches %s sink failure alongside prior positive evidence', async (mode) => {
-    await observeCreateRecipe(input, () => Promise.resolve(success));
-    write.mockImplementationOnce(() => {
-      if (mode === 'throw') throw new Error('CANARY_SINK_SECRET');
-      return 0;
-    });
-    const primary = new Error('CANARY_PRIMARY', { cause: new Error('CANARY_SECONDARY') });
-    const run = vi.fn(() => Promise.reject(primary));
-    await expect(observeCreateRecipe({ title: 'CANARY_PRIVATE' }, run)).rejects.toBe(primary);
-    expect(run).toHaveBeenCalledOnce();
-    expect(records()).toContainEqual(expect.objectContaining({
-      state: 'capture_error', reason: mode === 'throw' ? 'sink' : 'short_write',
-    }));
-    expect(assessCreateCiEvidence(records(), 1234567890123).state).toBe('unknown');
-    const writes = write.mock.calls.length;
-    expect(await observeCreateRecipe(input, () => Promise.resolve(success))).toBe(success);
-    expect(write).toHaveBeenCalledTimes(writes);
-    expect(delivered.join('')).not.toMatch(/CANARY/);
-  });
+  it.each(['throw', 'short'] as const)(
+    'latches %s sink failure alongside prior positive evidence',
+    async (mode) => {
+      await observeCreateRecipe(input, () => Promise.resolve(success));
+      write.mockImplementationOnce(() => {
+        if (mode === 'throw') throw new Error('CANARY_SINK_SECRET');
+        return 0;
+      });
+      const primary = new Error('CANARY_PRIMARY', { cause: new Error('CANARY_SECONDARY') });
+      const run = vi.fn(() => Promise.reject(primary));
+      await expect(observeCreateRecipe({ title: 'CANARY_PRIVATE' }, run)).rejects.toBe(primary);
+      expect(run).toHaveBeenCalledOnce();
+      expect(records()).toContainEqual(
+        expect.objectContaining({
+          state: 'capture_error',
+          reason: mode === 'throw' ? 'sink' : 'short_write',
+        }),
+      );
+      expect(assessCreateCiEvidence(records(), 1234567890123).state).toBe('unknown');
+      const writes = write.mock.calls.length;
+      expect(await observeCreateRecipe(input, () => Promise.resolve(success))).toBe(success);
+      expect(write).toHaveBeenCalledTimes(writes);
+      expect(delivered.join('')).not.toMatch(/CANARY/);
+    },
+  );
 
   it('preserves a synchronous primary even when both capture writes fail', () => {
-    write.mockImplementation(() => { throw new Error('CANARY_SINK'); });
+    write.mockImplementation(() => {
+      throw new Error('CANARY_SINK');
+    });
     const primary = new Error('CANARY_PRIMARY');
-    const run = vi.fn(() => { throw primary; });
-    expect(() => observeCreateRecipe(input, run)).toThrow(primary);
+    const run = vi.fn(() => {
+      throw primary;
+    });
+    let caught: unknown;
+    try {
+      observeCreateRecipe(input, run);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(primary);
     expect(run).toHaveBeenCalledOnce();
     expect(delivered).toEqual([]);
   });
 
   it('keeps refused results unchanged and never reads result accessors', async () => {
-    const refused = { ok: false, error: 'CANARY_REFUSED', fieldErrors: { title: ['CANARY_FIELD'] } };
+    const refused = {
+      ok: false,
+      error: 'CANARY_REFUSED',
+      fieldErrors: { title: ['CANARY_FIELD'] },
+    };
     expect(await observeCreateRecipe(input, () => Promise.resolve(refused))).toBe(refused);
-    expect(records()).toContainEqual(expect.objectContaining({ phase: 'action_settled', outcome: 'refused' }));
-    const get = vi.fn(() => { throw new Error('CANARY_RESULT_GETTER'); });
+    expect(records()).toContainEqual(
+      expect.objectContaining({ phase: 'action_settled', outcome: 'refused' }),
+    );
+    const get = vi.fn(() => {
+      throw new Error('CANARY_RESULT_GETTER');
+    });
     const accessor = Object.defineProperty({ ok: true }, 'ok', { get });
     expect(await observeCreateRecipe({}, () => Promise.resolve(accessor))).toBe(accessor);
     expect(get).not.toHaveBeenCalled();
-    expect(records()).toContainEqual(expect.objectContaining({ state: 'capture_error', reason: 'schema' }));
+    expect(records()).toContainEqual(
+      expect.objectContaining({ state: 'capture_error', reason: 'schema' }),
+    );
   });
 
   it('distinguishes invalid clocks/schema from successful empty evidence', async () => {
     clock.now.mockReturnValue(Number.NaN);
     expect(await observeCreateRecipe(input, () => Promise.resolve(success))).toBe(success);
-    expect(records()).toContainEqual(expect.objectContaining({ state: 'capture_error', reason: 'clock' }));
+    expect(records()).toContainEqual(
+      expect.objectContaining({ state: 'capture_error', reason: 'clock' }),
+    );
     expect(assessCreateCiEvidence(records(), 1234567890123).state).toBe('unknown');
+  });
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, Number.MAX_SAFE_INTEGER + 1])(
+    'refuses an unavailable process origin without inventing timestamps (%s)',
+    async (origin) => {
+      clock.origin = origin;
+      const get = vi.fn(() => {
+        throw new Error('CANARY_TITLE_GETTER');
+      });
+      const value = Object.defineProperty({}, 'title', { get });
+      expect(await observeCreateRecipe(value, () => Promise.resolve(success))).toBe(success);
+      expect(get).not.toHaveBeenCalled();
+      expect(records()).toEqual([
+        {
+          v: 2,
+          coverage: 'prefix_only',
+          event: 'recipe_create_ci_capture',
+          state: 'unsupported',
+          reason: 'clock',
+        },
+      ]);
+    },
+  );
+
+  it('stops before writing an oversized encoded line', async () => {
+    const encode = vi.spyOn(Buffer, 'from').mockReturnValueOnce(Buffer.alloc(513));
+    let pending: Promise<typeof success>;
+    try {
+      pending = observeCreateRecipe(input, () => Promise.resolve(success));
+    } finally {
+      encode.mockRestore();
+    }
+    expect(await pending).toBe(success);
+    expect(records()).toContainEqual(
+      expect.objectContaining({ state: 'capped', reason: 'bytes' }),
+    );
+    expect(delivered.every((line) => Buffer.byteLength(line) <= 512)).toBe(true);
   });
 
   it('rejects malformed phases before emission without leaking their contents', async () => {
@@ -293,7 +415,9 @@ describe('bounded create observation', () => {
       recordCreatePhase('CANARY_INVALID_PHASE' as never);
       return success;
     });
-    expect(records()).toContainEqual(expect.objectContaining({ state: 'capture_error', reason: 'schema' }));
+    expect(records()).toContainEqual(
+      expect.objectContaining({ state: 'capture_error', reason: 'schema' }),
+    );
     expect(delivered.join('')).not.toContain('CANARY');
   });
 
@@ -303,33 +427,43 @@ describe('bounded create observation', () => {
       return success;
     });
     expect(records().filter((r) => r.event === 'recipe_create_ci_phase')).toHaveLength(16);
-    expect(records()).toContainEqual(expect.objectContaining({ state: 'capped', reason: 'events' }));
+    expect(records()).toContainEqual(
+      expect.objectContaining({ state: 'capped', reason: 'events' }),
+    );
   });
 
   it('caps invocation allocation at 256 even when later operations still succeed', async () => {
     const run = vi.fn(() => Promise.resolve(success));
     for (let i = 0; i < 258; i++) expect(await observeCreateRecipe({}, run)).toBe(success);
-    const entered = records().filter((r) => r.event === 'recipe_create_ci_phase' && r.phase === 'action_entered');
+    const entered = records().filter(
+      (r) => r.event === 'recipe_create_ci_phase' && r.phase === 'action_entered',
+    );
     expect(entered).toHaveLength(256);
     expect(run).toHaveBeenCalledTimes(258);
-    expect(records()).toContainEqual(expect.objectContaining({ state: 'capped', reason: 'invocations' }));
+    expect(records()).toContainEqual(
+      expect.objectContaining({ state: 'capped', reason: 'invocations' }),
+    );
   });
 
-  it('caps the process at 4096 records, 512 bytes per line and 2 MiB including the terminal control', async () => {
-    for (let i = 0; i < 256; i++) await observeCreateRecipe({}, async () => {
-      for (let j = 0; j < 14; j++) recordCreatePhase('handler_entered');
-      return success;
-    });
+  it('caps records, line bytes and total bytes including the terminal control', async () => {
+    for (let i = 0; i < 256; i++) {
+      await observeCreateRecipe({}, async () => {
+        for (let j = 0; j < 14; j++) recordCreatePhase('handler_entered');
+        return success;
+      });
+    }
     expect(records()).toHaveLength(4096);
     expect(records().at(-1)).toMatchObject({ state: 'capped', reason: 'events', seq: 4096 });
     expect(delivered.every((line) => Buffer.byteLength(line) <= 512)).toBe(true);
     expect(Buffer.byteLength(delivered.join(''))).toBeLessThanOrEqual(2 * 1024 * 1024);
   });
 
-  it('fails schema closed on extra keys, accessors, invalid enums/numbers and partial captures', async () => {
+  it('rejects malformed schemas and partial captures without reading accessors', async () => {
     await observeCreateRecipe(input, () => Promise.resolve(success));
     const phase = records().find((r) => r.event === 'recipe_create_ci_phase')!;
-    const get = vi.fn(() => { throw new Error('CANARY_ACCESSOR'); });
+    const get = vi.fn(() => {
+      throw new Error('CANARY_ACCESSOR');
+    });
     for (const invalid of [
       { ...phase, title: 'CANARY_TITLE' },
       { ...phase, phase: 'unknown' },
@@ -343,6 +477,9 @@ describe('bounded create observation', () => {
       expect(assessCreateCiEvidence([phase, invalid], 1234567890123).state).toBe('unknown');
     }
     expect(get).not.toHaveBeenCalled();
-    expect(assessCreateCiEvidence([], 1234567890123)).toEqual({ state: 'unknown', reason: 'missing' });
+    expect(assessCreateCiEvidence([], 1234567890123)).toEqual({
+      state: 'unknown',
+      reason: 'missing',
+    });
   });
 });

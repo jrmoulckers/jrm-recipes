@@ -101,13 +101,30 @@ const recordSchema = z
       })
       .strict(),
   ])
-  .refine(
-    (record) =>
+  .refine((record) => {
+    if (record.event === 'recipe_create_ci_capture') {
+      switch (record.state) {
+        case 'enabled':
+          return record.reason === 'none' && 'pid' in record;
+        case 'activation_rejected':
+          return record.reason === 'venue_mismatch';
+        case 'unsupported':
+          return record.reason === 'runtime_unavailable' || record.reason === 'clock';
+        case 'capped':
+          return ['invocations', 'events', 'bytes'].includes(record.reason);
+        case 'capture_error':
+          return ['runtime_unavailable', 'schema', 'clock', 'short_write', 'sink'].includes(
+            record.reason,
+          );
+      }
+    }
+    return (
       record.event !== 'recipe_create_ci_phase' ||
       (record.phase === 'action_settled'
         ? record.outcome !== 'reached'
-        : record.outcome === 'reached'),
-  );
+        : record.outcome === 'reached')
+    );
+  });
 export type CreateCiRecord = z.infer<typeof recordSchema>;
 
 /** Closed metadata only; accessors and extra keys are not read or normalized. */
@@ -184,7 +201,10 @@ function activeVenue(): boolean {
   );
 }
 
-function unscopedFailure(state: 'activation_rejected' | 'unsupported' | 'capture_error', reason: Reason) {
+function unscopedFailure(
+  state: 'activation_rejected' | 'unsupported' | 'capture_error',
+  reason: Reason,
+) {
   try {
     const record = readCreateCiRecord({
       v: 2,
@@ -199,7 +219,11 @@ function unscopedFailure(state: 'activation_rejected' | 'unsupported' | 'capture
   }
 }
 
-function stop(capture: Capture, reason: Reason, state: 'capped' | 'capture_error' = 'capture_error') {
+function stop(
+  capture: Capture,
+  reason: Reason,
+  state: 'capped' | 'capture_error' = 'capture_error',
+) {
   if (capture.stopped) return;
   capture.stopped = true;
   emit(capture, { event: 'recipe_create_ci_capture', state, reason }, true);
@@ -211,13 +235,20 @@ function emit(capture: Capture, fields: object, terminal = false): void {
     stop(capture, 'events', 'capped');
     return;
   }
+  let mono: number;
   try {
-    const mono = Math.floor(performance.now() * 1000);
-    if (!Number.isSafeInteger(mono) || mono < 0) {
-      capture.stopped = true;
-      unscopedFailure('capture_error', 'clock');
-      return;
-    }
+    mono = Math.floor(performance.now() * 1000);
+  } catch {
+    capture.stopped = true;
+    unscopedFailure('capture_error', 'clock');
+    return;
+  }
+  if (!Number.isSafeInteger(mono) || mono < 0) {
+    capture.stopped = true;
+    unscopedFailure('capture_error', 'clock');
+    return;
+  }
+  try {
     const record = readCreateCiRecord({
       v: 2,
       coverage: 'prefix_only',
@@ -295,6 +326,7 @@ function begin(input: unknown): { capture: Capture; invocation: Invocation } | u
       emit(holder.capture, { event: 'recipe_create_ci_capture', state: 'enabled', reason: 'none' });
     }
     const capture = holder.capture;
+    if (capture.stopped) return;
     if (capture.invocations >= MAX_INVOCATIONS) {
       stop(capture, 'invocations', 'capped');
       return;
@@ -329,6 +361,7 @@ function begin(input: unknown): { capture: Capture; invocation: Invocation } | u
 }
 
 function phase(capture: Capture, invocation: Invocation, stage: Phase, outcome: Outcome): void {
+  if (process.env.RECIPE_CREATE_CI_DIAGNOSTICS !== '1' || !activeVenue()) return;
   if (invocation.events >= 16) {
     stop(capture, 'events', 'capped');
     return;
@@ -349,13 +382,21 @@ function phase(capture: Capture, invocation: Invocation, stage: Phase, outcome: 
   });
 }
 
-export function recordCreatePhase(stage: Exclude<Phase, 'action_entered' | 'action_settled'>): void {
+export function recordCreatePhase(
+  stage: Exclude<Phase, 'action_entered' | 'action_settled'>,
+): void {
+  if (process.env.RECIPE_CREATE_CI_DIAGNOSTICS !== '1' || !activeVenue()) return;
   const capture = host.__heirloomCreateCiV2?.capture;
   const invocation = capture?.context.getStore();
   if (capture && invocation) phase(capture, invocation, stage, 'reached');
 }
 
-/** Observe, never replace/recover the operation's promise or its thrown value. */
+/**
+ * CI-only positive milestones, not HTTP completion, commit durability or a
+ * producer frontier. The existing #1180 suffix is an opaque candidate key,
+ * never a clock or authorization input; repeated keys invalidate attribution.
+ * The existing WebServer stderr pipe is the only output transport.
+ */
 export function observeCreateRecipe<T extends { ok: boolean }>(
   input: unknown,
   operation: () => Promise<T>,

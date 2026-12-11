@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as FsModule from 'node:fs';
 
 /**
  * Proves the invalidation half of the cache's write strategy actually fires
@@ -16,16 +17,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-const { dbMock, resolveMock, refreshMock, timeline, diagnosticWrite, diagnosticLines } = vi.hoisted(() => ({
-  dbMock: { transaction: vi.fn() },
-  resolveMock: vi.fn(),
-  refreshMock: vi.fn(),
-  timeline: [] as string[],
-  diagnosticWrite: vi.fn(),
-  diagnosticLines: [] as string[],
-}));
+const { dbMock, resolveMock, refreshMock, timeline, diagnosticWrite, diagnosticLines } = vi.hoisted(
+  () => ({
+    dbMock: { transaction: vi.fn() },
+    resolveMock: vi.fn(),
+    refreshMock: vi.fn(),
+    timeline: [] as string[],
+    diagnosticWrite: vi.fn(),
+    diagnosticLines: [] as string[],
+  }),
+);
 
-vi.mock('node:fs', () => ({ writeSync: diagnosticWrite }));
+vi.mock('node:fs', async (original) => ({
+  ...(await original<typeof FsModule>()),
+  writeSync: diagnosticWrite,
+}));
 vi.mock('~/server/db', () => ({
   db: dbMock,
   isDbConfigured: () => true,
@@ -187,21 +193,33 @@ describe('a recipe save invalidates the cached nutrition inside its transaction'
 
     function hold<T>() {
       let resolve!: (value: T) => void;
-      const promise = new Promise<T>((done) => { resolve = done; });
+      const promise = new Promise<T>((done) => {
+        resolve = done;
+      });
       return { promise, resolve };
     }
 
     function observedCreate() {
-      return observeCreateRecipe(fixture, async () => ({ ok: true, ...await createRecipe(fixture, author) }));
+      return observeCreateRecipe(fixture, async () => ({
+        ok: true,
+        ...(await createRecipe(fixture, author)),
+      }));
     }
 
     beforeEach(() => {
       for (const [key, value] of Object.entries({
-        RECIPE_CREATE_CI_DIAGNOSTICS: '1', GITHUB_ACTIONS: 'true', CI: 'true',
-        GITHUB_JOB: 'e2e', E2E_DISPOSABLE_DATABASE: '1', E2E_IDENTITY_SELECTOR: '1',
-        NEXT_PUBLIC_DEV_AUTH_BYPASS: '1', SKIP_ENV_VALIDATION: '1',
+        RECIPE_CREATE_CI_DIAGNOSTICS: '1',
+        GITHUB_ACTIONS: 'true',
+        CI: 'true',
+        GITHUB_JOB: 'e2e',
+        E2E_DISPOSABLE_DATABASE: '1',
+        E2E_IDENTITY_SELECTOR: '1',
+        NEXT_PUBLIC_DEV_AUTH_BYPASS: '1',
+        SKIP_ENV_VALIDATION: '1',
         NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
-      })) vi.stubEnv(key, value);
+      })) {
+        vi.stubEnv(key, value);
+      }
       vi.stubEnv('VERCEL', undefined);
       vi.stubEnv('VERCEL_ENV', undefined);
       vi.stubGlobal('__heirloomCreateCiV2', undefined);
@@ -220,11 +238,13 @@ describe('a recipe save invalidates the cached nutrition inside its transaction'
       const { tx } = recordingTx();
       const callbackReturned = hold<void>();
       const commit = hold<{ id: string; slug: string }>();
-      dbMock.transaction.mockImplementationOnce(async (callback: (value: unknown) => Promise<unknown>) => {
-        await callback(tx);
-        callbackReturned.resolve();
-        return commit.promise;
-      });
+      dbMock.transaction.mockImplementationOnce(
+        async (callback: (value: unknown) => Promise<unknown>) => {
+          await callback(tx);
+          callbackReturned.resolve();
+          return commit.promise;
+        },
+      );
       const nutritionEntered = hold<void>();
       const nutrition = hold<void>();
       refreshMock.mockImplementationOnce(() => {
@@ -233,17 +253,33 @@ describe('a recipe save invalidates the cached nutrition inside its transaction'
       });
       const pending = observedCreate();
       await callbackReturned.promise;
-      expect(captured().filter((r) => r.event === 'recipe_create_ci_phase').map((r) => r.phase))
-        .toEqual(['action_entered', 'write_entered']);
+      expect(
+        captured()
+          .filter((r) => r.event === 'recipe_create_ci_phase')
+          .map((r) => r.phase),
+      ).toEqual(['action_entered', 'write_entered']);
       expect(refreshMock).not.toHaveBeenCalled();
       commit.resolve({ id: 'r1', slug: 'apple-pie' });
       await nutritionEntered.promise;
-      expect(captured().filter((r) => r.event === 'recipe_create_ci_phase').map((r) => r.phase))
-        .toEqual(['action_entered', 'write_entered', 'write_returned', 'nutrition_entered']);
+      expect(
+        captured()
+          .filter((r) => r.event === 'recipe_create_ci_phase')
+          .map((r) => r.phase),
+      ).toEqual(['action_entered', 'write_entered', 'write_returned', 'nutrition_entered']);
       nutrition.resolve();
       expect(await pending).toEqual({ ok: true, id: 'r1', slug: 'apple-pie' });
-      expect(captured().filter((r) => r.event === 'recipe_create_ci_phase').map((r) => r.phase))
-        .toEqual(['action_entered', 'write_entered', 'write_returned', 'nutrition_entered', 'nutrition_returned', 'action_settled']);
+      expect(
+        captured()
+          .filter((r) => r.event === 'recipe_create_ci_phase')
+          .map((r) => r.phase),
+      ).toEqual([
+        'action_entered',
+        'write_entered',
+        'write_returned',
+        'nutrition_entered',
+        'nutrition_returned',
+        'action_settled',
+      ]);
       expect(dbMock.transaction).toHaveBeenCalledOnce();
       expect(refreshMock).toHaveBeenCalledExactlyOnceWith('r1');
       expect(diagnosticLines.join('')).not.toMatch(/E2E target bounds|apple-pie|user_1|garlic/);
@@ -261,10 +297,16 @@ describe('a recipe save invalidates the cached nutrition inside its transaction'
         }
         await expect(observedCreate()).rejects.toBe(primary);
         expect(primary.cause).toBe(secondary);
-        expect(captured()).toContainEqual(expect.objectContaining({ phase: 'action_settled', outcome: 'threw' }));
-        expect(captured()).not.toContainEqual(expect.objectContaining({ phase: 'nutrition_returned' }));
+        expect(captured()).toContainEqual(
+          expect.objectContaining({ phase: 'action_settled', outcome: 'threw' }),
+        );
+        expect(captured()).not.toContainEqual(
+          expect.objectContaining({ phase: 'nutrition_returned' }),
+        );
         if (boundary === 'transaction') {
-          expect(captured()).not.toContainEqual(expect.objectContaining({ phase: 'write_returned' }));
+          expect(captured()).not.toContainEqual(
+            expect.objectContaining({ phase: 'write_returned' }),
+          );
           expect(refreshMock).not.toHaveBeenCalled();
         } else {
           expect(captured()).toContainEqual(expect.objectContaining({ phase: 'write_returned' }));
@@ -273,19 +315,29 @@ describe('a recipe save invalidates the cached nutrition inside its transaction'
       },
     );
 
-    it('observes the whole existing slug retry operation, without adding retries or markers per attempt', async () => {
+    it('observes existing slug retries as one write operation', async () => {
       const { tx } = recordingTx();
       dbMock.transaction
         .mockRejectedValueOnce({ code: '23505', constraint: 'recipes_author_slug_uq' })
-        .mockImplementationOnce(async (callback: (value: unknown) => Promise<unknown>) => callback(tx));
+        .mockImplementationOnce(async (callback: (value: unknown) => Promise<unknown>) =>
+          callback(tx),
+        );
       expect((await observedCreate()).ok).toBe(true);
       expect(dbMock.transaction).toHaveBeenCalledTimes(2);
-      expect(captured().filter((r) => r.event === 'recipe_create_ci_phase' && r.phase === 'write_entered')).toHaveLength(1);
-      expect(captured().filter((r) => r.event === 'recipe_create_ci_phase' && r.phase === 'write_returned')).toHaveLength(1);
+      expect(
+        captured().filter(
+          (r) => r.event === 'recipe_create_ci_phase' && r.phase === 'write_entered',
+        ),
+      ).toHaveLength(1);
+      expect(
+        captured().filter(
+          (r) => r.event === 'recipe_create_ci_phase' && r.phase === 'write_returned',
+        ),
+      ).toHaveLength(1);
       expect(refreshMock).toHaveBeenCalledOnce();
     });
 
-    it('does not capture direct create/update calls outside the action observation scope', async () => {
+    it('leaves direct create/update calls outside the observation scope silent', async () => {
       runTransaction(recordingTx().tx);
       await createRecipe(fixture, author);
       runTransaction(recordingTx(existingRecipe).tx);
