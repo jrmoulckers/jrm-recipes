@@ -1,12 +1,14 @@
-import * as z from 'zod/mini';
-
-export const recipeServings = z.optional(z.int().check(z.minimum(1), z.maximum(1000)));
+export function isRecipeServings(value: unknown): value is number | undefined {
+  return (
+    value === undefined ||
+    (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 1000)
+  );
+}
 
 // Only a blank draft means omitted; malformed and non-finite text must fail.
-export const recipeServingsDraft = z.pipe(
-  z.pipe(
-    z.string(),
-    z.transform((value: string) => (value.trim() === '' ? undefined : Number(value))),
-  ),
-  recipeServings,
-);
+export function parseRecipeServingsDraft(
+  raw: string,
+): { success: true; data: number | undefined } | { success: false } {
+  const value = raw.trim() === '' ? undefined : Number(raw);
+  return isRecipeServings(value) ? { success: true, data: value } : { success: false };
+}

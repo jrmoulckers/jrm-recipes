@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { slugify } from '~/lib/utils';
-import { recipeServings } from '~/lib/recipe-servings';
+import { isRecipeServings } from '~/lib/recipe-servings';
 import { DIETARY_TAGS } from '~/lib/substitutions';
 import { ALLOWED_MEDIA_HOSTS } from '~/config/media-hosts';
 import type { ParsedInput } from '~/lib/zod-types';
@@ -190,7 +190,7 @@ export const recipeInput = z
     description: optionalString(2000, 'Keep the description under 2,000 characters'),
     coverImageUrl: mediaUrl,
     coverImageAlt: imageAlt,
-    servings: optionalNumber.pipe(recipeServings),
+    servings: optionalNumber.pipe(z.custom<number | undefined>(isRecipeServings)),
     servingsNoun: optionalString(40),
     prepMinutes: optionalNumber.pipe(z.number().int().min(0).max(100000).optional()),
     cookMinutes: optionalNumber.pipe(z.number().int().min(0).max(100000).optional()),

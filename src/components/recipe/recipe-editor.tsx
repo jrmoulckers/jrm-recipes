@@ -40,7 +40,7 @@ import { useThemeBehavior } from '~/components/theme/theme-provider';
 
 import { cn, formatMinutes } from '~/lib/utils';
 import { recipeDetailPath } from '~/lib/recipe-path';
-import { recipeServingsDraft } from '~/lib/recipe-servings';
+import { parseRecipeServingsDraft } from '~/lib/recipe-servings';
 import { type DraftContext, type DraftIssue, useAutosaveDraft } from '~/lib/use-autosave-draft';
 import { track } from '~/lib/analytics';
 import {
@@ -1295,7 +1295,7 @@ export function RecipeEditor({
     });
   }
 
-  const servings = recipeServingsDraft.safeParse(form.servings);
+  const servings = parseRecipeServingsDraft(form.servings);
   const servingsError =
     servingsValidationAttempted && !servings.success ? t('validation.servings') : undefined;
 
