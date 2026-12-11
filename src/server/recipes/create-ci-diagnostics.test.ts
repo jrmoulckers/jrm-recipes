@@ -575,8 +575,10 @@ describe('bounded create observation', () => {
       state: 'unknown',
       reason: 'schema',
     });
-    expect(
-      assessCreateCiEvidence(Array.from({ length: 32769 }, () => phase), 1234567890123),
-    ).toEqual({ state: 'unknown', reason: 'capped' });
+    const oversized = Array.from({ length: 32769 }, () => phase);
+    expect(assessCreateCiEvidence(oversized, 1234567890123)).toEqual({
+      state: 'unknown',
+      reason: 'capped',
+    });
   });
 });
