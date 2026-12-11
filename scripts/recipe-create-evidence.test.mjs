@@ -59,6 +59,15 @@ const put = (root, path, value) => {
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, value);
 };
+const fetchCachePath = `.next/cache/fetch-cache/${'a'.repeat(64)}`;
+const sitemapCachePath =
+  `.next/server/route-cache/APP_ROUTE/${digest(Buffer.from('/sitemap.xml/route', 'utf8'))}` +
+  '/$/sitemap.xml';
+const runtimeCacheFiles = [
+  [fetchCachePath, 'synthetic fetch cache data\n'],
+  [`${sitemapCachePath}.body`, '<urlset/>\n'],
+  [`${sitemapCachePath}.meta`, '{"status":200}\n'],
+];
 function fixture(present = false) {
   const base = resolve('ci-artifact', 'recipe-create-controls');
   mkdirSync(base, { recursive: true });
@@ -455,6 +464,11 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
     const changed = original.replace('exports.id=1', 'exports.id=2');
     expect(Buffer.byteLength(changed)).toBe(Buffer.byteLength(original));
     writeFileSync(path, changed);
+    expectRefusal(
+      execute(compiled, [root]),
+      'artifact_mismatch',
+      'probe-server-JS-change-must-refuse',
+    );
     const result = execute(script, ['retain', root]);
     expectRefusal(result, 'artifact_mismatch', 'server-JS-change-must-refuse');
     const observation = result.stdout
@@ -485,46 +499,83 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
     );
   });
 
-  it('retains complete source/artifact absence across bounded runtime trace growth through the real lifecycle', () => {
+  it('retains complete source/artifact absence across fixed runtime-data growth through the real lifecycle', () => {
     const root = fixture();
     const prepared = execute(script, ['prepare', root]);
     expect(prepared.status, prepared.stderr).toBe(0);
     const probe = execute(compiled, [root]);
     expect(probe.status, probe.stderr).toBe(0);
     expect(probe.stdout).toContain('compiled_not_applicable');
-    put(root, '.next/trace', 'bounded runtime trace data\n');
+    for (const [path, data] of runtimeCacheFiles) put(root, path, data);
+    const changedProbe = execute(compiled, [root]);
+    expect(changedProbe.status, changedProbe.stderr).toBe(0);
+    expect(changedProbe.stdout).toContain('compiled_not_applicable');
     const retained = execute(script, ['retain', root]);
-    expect(retained.status, 'bounded trace size is not compiled implementation identity').toBe(0);
-    expect(retained.stdout).toContain('feature_absent compiled_not_applicable receipt_not_applicable');
+    expect(retained.status, 'bounded runtime data is not implementation identity').toBe(0);
+    expect(retained.stdout).toContain(
+      'feature_absent compiled_not_applicable receipt_not_applicable',
+    );
     const source = readFileSync(script, 'utf8');
     const anchor = 'sameApplicability(state, actual)';
     expect(source.split(anchor)).toHaveLength(2);
     const old = fixture();
     expect(execute(script, ['prepare', old]).status).toBe(0);
-    put(old, '.next/trace', 'bounded runtime trace data\n');
+    for (const [path, data] of runtimeCacheFiles) put(old, path, data);
     const mutant = join(old, 'old-resource-equality.mjs');
-    put(old, 'old-resource-equality.mjs', source.replace(anchor, 'line(state).equals(line(actual))'));
+    put(
+      old,
+      'old-resource-equality.mjs',
+      source.replace(anchor, 'line(state).equals(line(actual))'),
+    );
     expectRefusal(
       execute(mutant, ['retain', old]),
       'artifact_mismatch',
       'old-resource-equality-must-reject',
     );
-    console.info(JSON.stringify({
-      event: 'recipe_create_resource_identity_control',
-      boundedTrace: 'retained',
-      oldEquality: 'named_artifact_mismatch',
-      credit: 'compiled_not_applicable',
-    }));
+    console.info(
+      JSON.stringify({
+        event: 'recipe_create_resource_identity_control',
+        boundedRuntimeData: 'retained',
+        oldEquality: 'named_artifact_mismatch',
+        credit: 'compiled_not_applicable',
+      }),
+    );
   }, 30_000);
 
-  it('refuses executable cache additions instead of treating them as mutable resource growth', () => {
+  it('refuses executable and unknown additions inside runtime-data namespaces', () => {
+    for (const path of [
+      `${fetchCachePath}.js`,
+      `${sitemapCachePath}.js`,
+      '.next/cache/fetch-cache/not-a-hashed-key',
+      '.next/cache/unknown.bin',
+      `${sitemapCachePath}.meta.extra`,
+      `.next/server/route-cache/APP_ROUTE/${'b'.repeat(64)}/$/sitemap.xml.body`,
+    ]) {
+      const root = fixture();
+      expect(execute(script, ['prepare', root]).status).toBe(0);
+      put(root, path, 'synthetic unrecognized data\n');
+      expectRefusal(
+        execute(script, ['retain', root]),
+        'artifact_mismatch',
+        'unrecognized-runtime-member-must-refuse',
+      );
+    }
+  }, 30_000);
+
+  it.each(['removed', 'renamed'])('refuses a %s runtime-data member', (mode) => {
     const root = fixture();
+    put(root, fetchCachePath, 'synthetic original cache data\n');
     expect(execute(script, ['prepare', root]).status).toBe(0);
-    put(root, '.next/cache/injected.js', 'export const injected = true;\n');
+    if (mode === 'removed') unlinkSync(join(root, fetchCachePath));
+    else
+      renameSync(
+        join(root, fetchCachePath),
+        join(root, `.next/cache/fetch-cache/${'b'.repeat(64)}`),
+      );
     expectRefusal(
       execute(script, ['retain', root]),
       'artifact_mismatch',
-      'new-executable-cache-member-must-refuse',
+      'runtime-member-removal-must-refuse',
     );
   });
 
@@ -532,9 +583,11 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
     for (const extra of [0, 1]) {
       const root = fixture();
       expect(execute(script, ['prepare', root]).status).toBe(0);
-      const initial = JSON.parse(readFileSync(join(runDirectory(root), 'applicability.json'), 'utf8'));
-      put(root, '.next/trace', '');
-      truncateSync(join(root, '.next/trace'), limits.expanded - initial.expandedBytes + extra);
+      const initial = JSON.parse(
+        readFileSync(join(runDirectory(root), 'applicability.json'), 'utf8'),
+      );
+      put(root, fetchCachePath, '');
+      truncateSync(join(root, fetchCachePath), limits.expanded - initial.expandedBytes + extra);
       const result = execute(script, ['retain', root]);
       if (extra === 0) expect(result.status, result.stderr).toBe(0);
       else expectRefusal(result, 'truncated', 'expanded-byte-overflow-must-refuse');

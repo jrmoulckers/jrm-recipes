@@ -646,7 +646,10 @@ export function scanBuild(root = repository) {
         expanded += stat.size;
         if (expanded > limits.expanded) fail('truncated');
         const rel = relative(join(root, '.next'), path).split(sep).join('/');
-        if ((rel.startsWith('server/') || rel === 'webpack-runtime.js') && /\.(?:js|mjs|cjs)$/i.test(path)) {
+        if (
+          (rel.startsWith('server/') || rel === 'webpack-runtime.js') &&
+          /\.(?:js|mjs|cjs)$/i.test(path)
+        ) {
           const data = readBounded(root, path, limits.member);
           bytes += data.length;
           if (bytes > limits.serverBytes || files.length === limits.serverFiles) fail('truncated');
@@ -687,27 +690,29 @@ function resourceMap(rows) {
   const map = new Map();
   for (const row of rows) {
     if (
-      !Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string' ||
-      Buffer.byteLength(row[0], 'utf8') > limits.line || isAbsolute(row[0]) ||
-      row[0].includes('\\') || row[0].split('/').some((part) => part === '..' || part === '.') ||
-      !int(row[1], 0, limits.expanded) || map.has(row[0])
-    ) return;
+      !Array.isArray(row) ||
+      row.length !== 2 ||
+      typeof row[0] !== 'string' ||
+      Buffer.byteLength(row[0], 'utf8') > limits.line ||
+      isAbsolute(row[0]) ||
+      row[0].includes('\\') ||
+      row[0].split('/').some((part) => part === '..' || part === '.') ||
+      !int(row[1], 0, limits.expanded) ||
+      map.has(row[0])
+    )
+      return;
     map.set(row[0], row[1]);
   }
   return map;
 }
 
 function runtimeResourceKind(path) {
-  if (/\.(?:js|mjs|cjs|wasm|node|exe|dll|so|dylib|sh|ps1|bat|cmd)$/i.test(path)) return;
-  if (path === 'trace') return 'next-trace';
-  if (path.startsWith('cache/images/')) return 'image-cache';
-  if (path.startsWith('cache/fetch-cache/')) return 'fetch-cache';
-  if (path.startsWith('cache/')) return 'next-cache';
-  for (const name of ['sitemap.xml', 'robots.txt', 'manifest.webmanifest', 'favicon.ico']) {
-    if (path === `server/app/${name}.body`) return `${name}-body`;
-    if (path === `server/app/${name}.meta`) return `${name}-meta`;
-  }
-  if (path.startsWith('server/app/') && /\.(?:body|meta|rsc|html)$/.test(path)) return 'route-cache';
+  if (/^cache\/fetch-cache\/[a-f0-9]{64}$/.test(path)) return 'fetch-cache';
+  // Next namespaces response-cache data by the compiled route's owner identity.
+  const owner = digest(Buffer.from('/sitemap.xml/route', 'utf8'));
+  const sitemap = `server/route-cache/APP_ROUTE/${owner}/$/sitemap.xml`;
+  if (path === `${sitemap}.body`) return 'sitemap-route-body';
+  if (path === `${sitemap}.meta`) return 'sitemap-route-meta';
 }
 
 function resourceChanges(before, after) {
@@ -719,6 +724,7 @@ function resourceChanges(before, after) {
     if (first.has(path) === second.has(path) && first.get(path) === second.get(path)) continue;
     changes.push({
       kind: runtimeResourceKind(path) ?? 'unclassified',
+      memberSha256: digest(Buffer.from(path, 'utf8')),
       before: first.has(path) ? first.get(path) : null,
       after: second.has(path) ? second.get(path) : null,
     });
@@ -735,12 +741,19 @@ export function sameApplicability(before, after) {
   )
     return false;
   const changes = resourceChanges(before, after);
-  if (!changes || changes.some((change) => change.kind !== 'next-trace')) return false;
-  const delta = changes.reduce((sum, change) => sum + (change.after ?? 0) - (change.before ?? 0), 0);
+  if (
+    !changes ||
+    changes.some((change) => change.kind === 'unclassified' || change.after === null)
+  )
+    return false;
+  const delta = changes.reduce(
+    (sum, change) => sum + (change.after ?? 0) - (change.before ?? 0),
+    0,
+  );
   if (after.expandedBytes - before.expandedBytes !== delta) return false;
   const first = { ...before };
   const second = { ...after };
-  // Next's runtime trace stays budgeted independently of immutable implementation identity.
+  // Recognized runtime cache data stays budgeted independently of implementation identity.
   delete first.expandedBytes;
   delete second.expandedBytes;
   delete first.resources;
@@ -1231,7 +1244,8 @@ export async function retain(root = repository) {
       for (const [ordinal, change] of changes.entries()) {
         const bytes = line({ event: 'recipe_create_runtime_resource', ordinal, ...change });
         controlBytes += bytes.length;
-        if (bytes.length > limits.line || metadataBytes(root) + controlBytes > limits.metadata) fail('truncated');
+        if (bytes.length > limits.line || metadataBytes(root) + controlBytes > limits.metadata)
+          fail('truncated');
         if (writeSync(1, bytes) !== bytes.length) fail('capture_failed');
       }
     }
