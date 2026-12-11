@@ -2,9 +2,11 @@
 import { spawnSync } from 'node:child_process';
 import {
   closeSync,
+  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   rmdirSync,
@@ -47,6 +49,7 @@ const project = { name: 'chromium', repeatEach: 1 };
 const require = createRequire(import.meta.url);
 const playwrightRequire = createRequire(require.resolve('@playwright/test/package.json'));
 const { Multiplexer } = require(join(dirname(playwrightRequire.resolve('playwright/package.json')), 'lib/reporters/multiplexer.js'));
+const { wrapReporterAsV2 } = require(join(dirname(playwrightRequire.resolve('playwright/package.json')), 'lib/reporters/reporterV2.js'));
 const put = (root, path, value) => {
   const target = join(root, path);
   mkdirSync(dirname(target), { recursive: true });
@@ -117,24 +120,27 @@ function report(root, results) {
     tests: [{ projectName: 'chromium', results }],
   }] }] };
 }
-function configured(root) {
+function configured(root, beforeBegin) {
   const reporter = new RecipeCreateReporter({ root });
   reporters.push(reporter);
-  reporter.onConfigure({ projects: [project] });
-  reporter.onBegin();
+  reporter.adapter = wrapReporterAsV2(reporter);
+  reporter.adapter.onConfigure({ projects: [project] });
+  beforeBegin?.(reporter.adapter, reporter);
+  reporter.adapter.onBegin({});
   return reporter;
 }
-function ready(n = T, records = [enabled, phase(n)]) {
+async function ready(n = T, records = [enabled, phase(n)], beforeFinish, beforeBegin) {
   const root = fixture(true);
   const state = applicability(root);
   metadataWrite(root, 'applicability.json', state);
   // Synthetic availability controls earn no authentic compiled/runtime credit.
   metadataWrite(root, 'compiled.json', { state: 'proved', artifact: state.artifact, cases });
-  const reporter = configured(root);
-  for (const record of records) reporter.onStdErr(`[WebServer] ${line(record).toString('utf8')}`);
+  const reporter = configured(root, beforeBegin);
+  for (const record of records) reporter.adapter.onStdErr(`[WebServer] ${line(record).toString('utf8')}`);
+  beforeFinish?.(reporter.adapter, reporter, root);
   const a = attachment(receiptValue(n));
-  reporter.onTestEnd(testCase(root), { workerIndex: 2, retry: 0, attachments: [a] });
-  reporter.onEnd();
+  reporter.adapter.onTestEnd(testCase(root), { workerIndex: 2, retry: 0, attachments: [a] });
+  await reporter.adapter.onEnd({ status: 'passed' });
   put(root, 'playwright-report/results.json', line(report(root, [{ workerIndex: 2, retry: 0,
     attachments: [{ ...a, body: a.body.toString('base64') }] }])));
   put(root, 'ci-artifact/playwright-discovery.json', line(report(root, [])));
@@ -191,6 +197,35 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
 });
 
 describe('recipe-create closed transport', () => {
+  it('initializes through the actual public Reporter adapter and replays deferred startup stderr', async () => {
+    const { root, reporter } = await ready(T, [phase()], undefined, (adapter, publicReporter) => {
+      adapter.onStdErr(`[WebServer] ${line(enabled)}`);
+      expect(publicReporter.capture).toBeUndefined();
+    });
+    expect(reporter.capture, 'public onBegin(config, suite) must initialize capture').toBeDefined();
+    expect(reporter.capture.records).toBe(2);
+    const result = execute(script, ['retain', root]);
+    expect(result.status, result.stderr).toBe(0);
+    const output = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
+    expect(output.state).toBe('fixture_candidate');
+  });
+
+  it('refuses missing lifecycle status when the public adapter ends before onBegin', async () => {
+    const root = fixture(true);
+    const state = applicability(root);
+    metadataWrite(root, 'applicability.json', state);
+    metadataWrite(root, 'compiled.json', { state: 'proved', artifact: state.artifact, cases });
+    const reporter = new RecipeCreateReporter({ root });
+    reporters.push(reporter);
+    const adapter = wrapReporterAsV2(reporter);
+    adapter.onConfigure({ projects: [project] });
+    adapter.onStdErr(`[WebServer] ${line(enabled)}`);
+    await adapter.onEnd({ status: 'failed' });
+    expectRefusal(execute(script, ['retain', root]), 'missing');
+    const output = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
+    expect(output.state).toBe('unknown');
+  });
+
   it('accepts known envelopes and rejects schema drift, accessors and hidden extra keys', () => {
     expect(decode(enabled)).toEqual(enabled);
     expect(decode(phase())).toEqual(phase());
@@ -217,14 +252,15 @@ describe('recipe-create closed transport', () => {
       Buffer.from(`[WebServer] ${line(enabled)}`),
       Buffer.from(`\u001b[2m[WebServer] \u001b[22m${record.slice(0, 40)}`),
       Buffer.from(`[WebServer] ${record.slice(40)}`),
-      Buffer.from('[WebServer] ordinary PRIVATE_CANARY\n[WebServer] {"message":"PRIVATE_CANARY"}\n'),
+      Buffer.from('[WebServer] ordinary PRIVATE_CANARY\n[WebServer] {"message":"PRIVATE_CANARY"}\n' +
+        String.raw`[WebServer] {"message":"PRIVATE_\u0043ANARY"}` + '\n'),
     ];
     const before = [];
     const after = [];
     const expected = chunks.map((chunk) => Buffer.from(chunk));
     const multiplexer = new Multiplexer([
       { onStdErr: (chunk) => before.push(Buffer.from(chunk)), printsToStdio: () => false },
-      reporter,
+      wrapReporterAsV2(reporter),
       { onStdErr: (chunk) => after.push(Buffer.from(chunk)), printsToStdio: () => true },
     ]);
     multiplexer.onConfigure({ projects: [project] });
@@ -243,8 +279,8 @@ describe('recipe-create closed transport', () => {
     expect(multiplexer.printsToStdio()).toBe(true);
   });
 
-  it.each(['schema', 'framing', 'partial', 'late', 'truncated', 'sink'])('keeps %s sticky beside valid selected evidence', (mode) => {
-    const { root, reporter } = ready();
+  it.each(['schema', 'framing', 'partial', 'late', 'truncated', 'sink'])('keeps %s sticky beside valid selected evidence', async (mode) => {
+    const { root, reporter } = await ready();
     if (mode === 'schema') reporter.onStdErr('[WebServer] {"event":"recipe_create_ci_phase","v":99,"canary":"PRIVATE_CANARY"}\n');
     if (mode === 'framing') reporter.onStdErr(`OTHER ${line(phase())}`);
     if (mode === 'partial') {
@@ -263,6 +299,59 @@ describe('recipe-create closed transport', () => {
     const persisted = ['events.ndjson', 'control.ndjson', 'ledger.ndjson']
       .map((name) => readFileSync(join(runDirectory(root), name), 'utf8')).join('');
     expect(persisted).not.toContain('PRIVATE_CANARY');
+  });
+
+  it.each(['capped', 'damaged'])('refuses an escaped semantic %s record beside a valid selected peer', async (mode) => {
+    const fault = { ...enabled, seq: 3, state: 'capped', reason: 'events' };
+    const damaged = mode === 'damaged' ? { ...fault, v: 99 } : fault;
+    const raw = line(damaged).toString('utf8').replace(
+      'recipe_create_ci_capture',
+      String.raw`recipe_\u0063reate_ci_capture`,
+    );
+    expect(JSON.parse(raw)).toEqual(damaged);
+    expect(raw).not.toContain('recipe_create_ci_');
+    if (mode === 'capped') expect(decode(JSON.parse(raw))).toEqual(fault);
+    else expect(decode(JSON.parse(raw))).toBeUndefined();
+    const { root, reporter } = await ready(T, [enabled, phase()], (adapter) => {
+      adapter.onStdErr(`[WebServer] ${raw}`);
+    });
+    expect(reporter.capture.faults.has('late')).toBe(false);
+    expect(reporter.capture.records).toBe(2);
+    expectRefusal(execute(script, ['retain', root]), 'capture_failed');
+    expect(reporter.capture.faults.has('schema')).toBe(true);
+    const retained = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
+    expect(retained.state).toBe('unknown');
+  });
+
+  it('persists a latched event/control sink outage after recovery instead of certifying the surviving peer', async () => {
+    const { root, reporter } = await ready(T, [enabled, phase()], (adapter, publicReporter, directory) => {
+      const capture = publicReporter.capture;
+      const names = ['events.ndjson', 'control.ndjson'];
+      const before = names.map((name) => readFileSync(join(runDirectory(directory), name)));
+      // Real OS writes fail on these owned read-only descriptors; no builtin is patched.
+      for (const name of names) closeSync(capture.fds[name]);
+      for (const name of names) {
+        capture.fds[name] = openSync(join(runDirectory(directory), name), constants.O_RDONLY);
+      }
+      adapter.onStdErr(`[WebServer] ${line(phase(T, 3))}`);
+      expect(capture.faults.has('capture_failed')).toBe(true);
+      expect(capture.records).toBe(2);
+      for (const [index, name] of names.entries()) {
+        expect(readFileSync(join(runDirectory(directory), name))).toEqual(before[index]);
+      }
+      for (const name of names) closeSync(capture.fds[name]);
+      for (const name of names) {
+        capture.fds[name] = openSync(join(runDirectory(directory), name), constants.O_WRONLY | constants.O_APPEND);
+      }
+    });
+    const control = readFileSync(join(runDirectory(root), 'control.ndjson'), 'utf8')
+      .trimEnd().split('\n').map((text) => JSON.parse(text));
+    expect(control.map((record) => record.kind)).toEqual(['begin', 'end']);
+    expect(reporter.capture.receipts).toBe(1);
+    expectRefusal(execute(script, ['retain', root]), 'capture_failed');
+    expect(control.at(-1).faults).toEqual(['capture_failed']);
+    const checkpoint = JSON.parse(readFileSync(join(runDirectory(root), 'ledger.ndjson'), 'utf8'));
+    expect(checkpoint.faults).toEqual(['capture_failed']);
   });
 
   it('rejects duplicate JSON keys and counts the receipt in physical UTF8 bytes', () => {
@@ -324,8 +413,9 @@ describe('recipe-create closed transport', () => {
     expect(reporter.capture.faults.has('truncated')).toBe(true);
     const control = join(runDirectory(root), 'control.ndjson');
     const existing = readFileSync(control).length;
+    const probe = line({ kind: 'probe', faults: [...reporter.capture.faults].sort() });
     put(root, 'ci-artifact/recipe-create-evidence/run/applicability.json',
-      Buffer.alloc(limits.metadata - existing - line({ kind: 'probe' }).length, 32));
+      Buffer.alloc(limits.metadata - existing - probe.length, 32));
     reporter.capture.control({ kind: 'probe' });
     const before = readFileSync(control);
     expect(() => reporter.capture.control({ kind: 'probe' })).toThrow('truncated');
@@ -334,8 +424,8 @@ describe('recipe-create closed transport', () => {
 });
 
 describe('independent receipt ledger and real finalizer dispatch', () => {
-  it('retains T with its observed server phase through the synthetic contract wiring', () => {
-    const { root } = ready();
+  it('retains T with its observed server phase through the synthetic contract wiring', async () => {
+    const { root } = await ready();
     const retained = execute(script, ['retain', root]);
     expect(retained.status, retained.stderr).toBe(0);
     const summary = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
@@ -346,8 +436,8 @@ describe('independent receipt ledger and real finalizer dispatch', () => {
     expect(summary.conformance.rejected).toBeGreaterThan(0);
   });
 
-  it.each(['nonce', 'worker', 'retry', 'save', 'missing', 'duplicate', 'key', 'identity', 'repeat'])('refuses raw %s corruption without changing the prior onTestEnd ledger', (mode) => {
-    const { root } = ready();
+  it.each(['nonce', 'worker', 'retry', 'save', 'missing', 'duplicate', 'key', 'identity', 'repeat'])('refuses raw %s corruption without changing the prior onTestEnd ledger', async (mode) => {
+    const { root } = await ready();
     const ledger = readFileSync(join(runDirectory(root), 'ledger.ndjson'));
     const path = join(root, 'playwright-report/results.json');
     const raw = JSON.parse(readFileSync(path, 'utf8'));
@@ -369,13 +459,13 @@ describe('independent receipt ledger and real finalizer dispatch', () => {
     expect(readFileSync(join(runDirectory(root), 'ledger.ndjson'))).toEqual(ledger);
   });
 
-  it.each([T, V])('cannot fill selected nonce %s from a positive U phase', (n) => {
-    const { root } = ready(n, [enabled, phase(U)]);
+  it.each([T, V])('cannot fill selected nonce %s from a positive U phase', async (n) => {
+    const { root } = await ready(n, [enabled, phase(U)]);
     expectRefusal(execute(script, ['retain', root]), 'candidate_integrity');
   });
 
-  it('cannot certify a selected phase without its matching enabled stream', () => {
-    const { root } = ready(T, [phase(T)]);
+  it('cannot certify a selected phase without its matching enabled stream', async () => {
+    const { root } = await ready(T, [phase(T)]);
     expectRefusal(execute(script, ['retain', root]), 'candidate_integrity');
   });
 });

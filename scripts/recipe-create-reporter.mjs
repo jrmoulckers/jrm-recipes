@@ -4,6 +4,7 @@ import { Capture, repository, selectedProject } from './recipe-create-evidence.m
 export default class RecipeCreateReporter {
   constructor(options = {}) {
     this.root = options.root ?? repository;
+    this.pendingFailure = false;
   }
 
   printsToStdio() {
@@ -15,20 +16,22 @@ export default class RecipeCreateReporter {
       callback();
     } catch (error) {
       if (this.capture) this.capture.fault(error.code);
-      else console.error('::warning::recipe-create-evidence:capture_failed');
+      else {
+        this.pendingFailure = true;
+        console.error('::warning::recipe-create-evidence:capture_failed');
+      }
     }
   }
 
-  onConfigure(config) {
+  onBegin(config) {
     this.observe(() => {
+      if (this.capture) {
+        this.capture.fault('late');
+        return;
+      }
       this.capture = new Capture(this.root);
+      if (this.pendingFailure) this.capture.fault('capture_failed');
       selectedProject(config);
-    });
-  }
-
-  onBegin() {
-    this.observe(() => {
-      if (!this.capture) throw new Error('capture unavailable');
     });
   }
 

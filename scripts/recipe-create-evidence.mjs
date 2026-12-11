@@ -115,6 +115,16 @@ function keys(value, expected) {
 }
 const sameRecord = (a, b) => !!a && !!b &&
   keys(a, Object.keys(b)) && Object.keys(a).every((key) => Object.is(a[key], b[key]));
+const faultList = (value) => Array.isArray(value) && value.length <= faults.length &&
+  value.every((code) => faults.includes(code)) && new Set(value).size === value.length;
+
+function diagnosticCandidate(value) {
+  const record = dataObject(value);
+  return !!record && (
+    typeof record.event === 'string' && record.event.startsWith('recipe_create_ci_') ||
+    record.coverage === 'prefix_only'
+  );
+}
 
 export function selectedProject(config) {
   const projects = config?.projects?.filter((p) => p.name === selected.project);
@@ -399,7 +409,14 @@ export class Capture {
     if (!int(fd) || fstatSync(fd).nlink !== 1 || writeSync(fd, bytes) !== bytes.length) fail('capture_failed');
   }
   control(value) {
-    this.append('control.ndjson', line(value));
+    const bytes = line({ ...value, faults: this.faultCodes() });
+    if (bytes.length > limits.line) fail('truncated');
+    this.append('control.ndjson', bytes);
+  }
+  faultCodes() {
+    const codes = [...this.faults].sort();
+    if (!faultList(codes)) fail('schema');
+    return codes;
   }
   fault(code) {
     code = faults.includes(code) ? code : 'capture_failed';
@@ -408,7 +425,7 @@ export class Capture {
     try {
       this.control({ kind: 'fault', code });
     } catch {
-      // Missing/broken control storage is independently fatal in retain.
+      // The next available checkpoint repeats the complete known fault set.
       console.error('::warning::recipe-create-evidence:capture_failed');
     }
   }
@@ -457,7 +474,6 @@ export class Capture {
       this.pending = '';
       this.pendingPhysical = 0;
       if (!candidate.trimStart().startsWith('{')) continue;
-      if (!diagnostic.test(candidate)) continue;
       let value;
       try {
         value = JSON.parse(candidate);
@@ -465,6 +481,7 @@ export class Capture {
         this.fault('schema');
         continue;
       }
+      if (!diagnosticCandidate(value)) continue;
       const record = decode(value);
       if (!record || !line(record).equals(Buffer.from(candidate, 'utf8')) ||
         Buffer.byteLength(candidate, 'utf8') > limits.line) {
@@ -500,8 +517,11 @@ export class Capture {
     const value = receipt(bytes, result.workerIndex, result.retry);
     if (typeof test.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(test.id) ||
       !int(test.location.line, 1) || !int(test.location.column, 1)) fail('receipt_integrity');
-    this.append('ledger.ndjson', line({ receipt: value, sha256: digest(bytes),
-      id: test.id, line: test.location.line, column: test.location.column }));
+    const checkpoint = line({ receipt: value, sha256: digest(bytes),
+      id: test.id, line: test.location.line, column: test.location.column,
+      faults: this.faultCodes() });
+    if (checkpoint.length > limits.line) fail('truncated');
+    this.append('ledger.ndjson', checkpoint);
     this.receipts++;
   }
   end() {
@@ -603,7 +623,8 @@ export function compareReceipts(root, report, ledger) {
     const bytes = attachmentBytes(root, result.attachments);
     const value = receipt(bytes, result.workerIndex, result.retry);
     const entry = ledger[index];
-    if (!entry || !keys(entry, ['receipt', 'sha256', 'id', 'line', 'column']) ||
+    if (!entry || !keys(entry, ['receipt', 'sha256', 'id', 'line', 'column', 'faults']) ||
+      !faultList(entry.faults) || entry.faults.length !== 0 ||
       actual.id !== entry.id || actual.line !== entry.line || actual.column !== entry.column ||
       digest(bytes) !== entry.sha256 ||
       !line(value).equals(line(entry.receipt)) || result.retry !== index ||
@@ -705,8 +726,10 @@ export async function retain(root = repository) {
   const events = ndjson(root, 'events.ndjson', limits.events);
   const first = control.records[0];
   const last = control.records.at(-1);
-  if (!first || !keys(first, ['kind']) || first.kind !== 'begin' || control.records.length !== 2 ||
-    last?.kind !== 'end' || !keys(last, ['kind', 'records', 'bytes', 'eventBytes', 'inbound', 'streams', 'receipts']) ||
+  if (!first || !keys(first, ['kind', 'faults']) || first.kind !== 'begin' ||
+    !faultList(first.faults) || first.faults.length !== 0 || control.records.length !== 2 ||
+    last?.kind !== 'end' || !keys(last, ['kind', 'records', 'bytes', 'eventBytes', 'inbound', 'streams', 'receipts', 'faults']) ||
+    !faultList(last.faults) || last.faults.length !== 0 ||
     !['records', 'bytes', 'eventBytes', 'inbound', 'streams', 'receipts'].every((key) => int(last[key])) ||
     last.inbound > limits.inbound || last.streams > limits.streams ||
     last.records !== events.records.length || last.eventBytes !== events.bytes.length ||
