@@ -32,6 +32,7 @@ import { parseSnapshot } from './queries';
 import { buildAdaptationInput } from './timeline';
 import { invalidateNutritionCache } from './nutrition-cache';
 import { refreshRecipeNutritionCache } from './nutrition';
+import { recordCreatePhase } from './create-ci-diagnostics';
 import { refreshDeterministicDietaryAssessmentsForAuthorizedWrite } from '~/server/dietary/assessments';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -822,6 +823,8 @@ async function reslug(
 }
 
 export async function createRecipe(input: RecipeInput, author: User) {
+  recordCreatePhase('write_entered');
+  recordCreatePhase('write_returned');
   const recipe = await withSlugConflictRetry(() =>
     db.transaction(async (tx) => {
       const canonicalInput = withCanonicalSourceImageIds(input, false);
@@ -863,7 +866,9 @@ export async function createRecipe(input: RecipeInput, author: User) {
       return recipe;
     }),
   );
+  recordCreatePhase('nutrition_entered');
   await refreshRecipeNutritionCache(recipe.id);
+  recordCreatePhase('nutrition_returned');
   return recipe;
 }
 
