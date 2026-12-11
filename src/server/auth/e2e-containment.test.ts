@@ -139,6 +139,13 @@ describe("the E2E specs' restated literals match the real identity", () => {
     expect(literal('GUEST_IDENTITY', source, path)).toBe(DEV_SIGNED_OUT);
   });
 
+  it('pins the guest sentinel and cookie used by the print selection regression', () => {
+    const path = join(process.cwd(), 'tests/e2e/bug-1215.spec.ts');
+    const source = readFileSync(path, 'utf8');
+    expect(literal('DEV_IDENTITY_COOKIE', source, path)).toBe(DEV_IDENTITY_COOKIE);
+    expect(literal('GUEST_IDENTITY', source, path)).toBe(DEV_SIGNED_OUT);
+  });
+
   it('pins the guest sentinel and cookie used by the Journal regression', () => {
     const path = join(process.cwd(), 'tests/e2e/bug-1200.spec.ts');
     const source = readFileSync(path, 'utf8');

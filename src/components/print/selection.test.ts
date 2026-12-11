@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+
+import type { UnitSystem } from '~/lib/cook-state';
+import { formatIngredientAmount, serializeRecipePlainText } from './export';
+import { selectedPrintRecipe } from './selection';
+import type { PrintRecipe, PrintRecipeIngredient } from './types';
+
+const ingredient = (
+  item: string,
+  quantity: number | null,
+  unit: string | null,
+  quantityMax: number | null = null,
+): PrintRecipeIngredient => ({
+  id: item,
+  section: null,
+  quantity,
+  quantityMax,
+  unit,
+  item,
+  note: null,
+  optional: false,
+});
+
+const recipe: PrintRecipe = {
+  id: 'carbonara',
+  slug: 'carbonara',
+  title: 'Carbonara',
+  description: null,
+  coverImageUrl: null,
+  coverImageAlt: null,
+  visibility: 'public',
+  servings: 4,
+  servingsNoun: null,
+  prepMinutes: null,
+  cookMinutes: null,
+  totalMinutes: null,
+  difficulty: null,
+  cuisine: null,
+  cuisines: [],
+  sourceName: null,
+  sourceUrl: null,
+  notes: null,
+  author: null,
+  ingredients: [
+    ingredient('spaghetti', 400, 'g'),
+    ingredient('pancetta', 150, 'g'),
+    ingredient('large eggs', 4, null),
+    ingredient('egg yolks', 2, null),
+    ingredient('parmesan', 100, 'g'),
+    ingredient('salt', 1, 'tsp'),
+  ],
+  steps: [],
+  tags: [],
+};
+
+const amounts = (current: PrintRecipe) =>
+  current.ingredients.map((item) =>
+    formatIngredientAmount(item, { unitPrecision: true, locale: 'en' }),
+  );
+
+describe('print cooking selection (#1215)', () => {
+  it('renders the reported six-serving Metric quantities without mutating authored data', () => {
+    const authored = structuredClone(recipe);
+    const text = serializeRecipePlainText(recipe);
+    const selected = selectedPrintRecipe(recipe, { servings: 6, system: 'metric' });
+    expect(selected.servings).toBe(6);
+    expect(amounts(selected)).toEqual(['600 g', '225 g', '6', '3', '150 g', '7.4 ml']);
+    expect(recipe).toEqual(authored);
+    expect(serializeRecipePlainText(recipe)).toBe(text);
+    expect(text).toContain('4 servings');
+    expect(text).toContain('400 g spaghetti');
+    expect(text).toContain('1 tsp salt');
+    expect(selectedPrintRecipe(recipe, { servings: 6, system: 'metric' })).toEqual(selected);
+    expect(amounts(selectedPrintRecipe(recipe, { servings: 8, system: 'original' }))[0]).toBe(
+      '800 g',
+    );
+  });
+
+  it('keeps a direct/no-selection print authored even with auto-conversion preferences', () => {
+    expect(
+      selectedPrintRecipe(recipe, {}, { defaultSystem: 'us', autoConvert: true }),
+    ).toBe(recipe);
+    expect(selectedPrintRecipe(recipe, { servings: 6 }).ingredients[5]?.unit).toBe('tsp');
+    expect(
+      amounts(
+        selectedPrintRecipe(
+          recipe,
+          { servings: 6 },
+          { defaultSystem: 'metric', autoConvert: true },
+        ),
+      )[5],
+    ).toBe('7.4 ml');
+  });
+
+  it.each([
+    ['original', 'tsp'],
+    ['us', 'tsp'],
+    ['metric', 'ml'],
+    ['grams', 'g'],
+  ] satisfies [UnitSystem, string][])('honors the explicit %s system', (system, unit) => {
+    const selected = selectedPrintRecipe(recipe, { servings: 6, system });
+    expect(selected.servings).toBe(6);
+    expect(selected.ingredients[5]?.unit).toBe(unit);
+    expect(selected.ingredients[2]).toMatchObject({ quantity: 6, unit: null });
+  });
+
+  it.each([null, 0, -1, NaN, Infinity])('does not invent a scalable yield from %s', (servings) => {
+    const selected = selectedPrintRecipe({ ...recipe, servings }, { servings: 6 });
+    expect(selected.servings).toBe(servings);
+    expect(selected.ingredients[0]?.quantity).toBe(400);
+  });
+
+  it('scales and converts a range coherently while preserving null and unsupported amounts', () => {
+    const current = {
+      ...recipe,
+      ingredients: [
+        ingredient('water', 2, 'cup', 3),
+        ingredient('pepper', null, null),
+        ingredient('unknown spice', 1, 'pinch', 2),
+      ],
+    };
+    const metric = selectedPrintRecipe(current, { servings: 6, system: 'metric' });
+    expect(metric.ingredients[0]?.quantity).toBeCloseTo(709.764, 2);
+    expect(metric.ingredients[0]?.quantityMax).toBeCloseTo(1064.646, 2);
+    expect(metric.ingredients[0]?.unit).toBe('ml');
+    expect(metric.ingredients[1]).toMatchObject({
+      quantity: null,
+      quantityMax: null,
+      unit: null,
+    });
+    expect(metric.ingredients[2]).toMatchObject({
+      quantity: 1.5,
+      quantityMax: 3,
+      unit: 'pinch',
+    });
+    expect(
+      selectedPrintRecipe(current, { servings: 6, system: 'grams' }).ingredients[2],
+    ).toMatchObject({ quantity: 1.5, quantityMax: 3, unit: 'pinch' });
+  });
+
+  it('uses the same saved dimension/custom-unit conversion for both range endpoints', () => {
+    const selected = selectedPrintRecipe(
+      { ...recipe, ingredients: [ingredient('flour', 400, 'g', 800)] },
+      { servings: 6, system: 'metric' },
+      { defaultSystem: 'us', autoConvert: false, massUnit: 'scoop' },
+      [{ name: 'scoop', dimension: 'mass', baseUnit: 'g', baseAmount: 100 }],
+    );
+    expect(selected.ingredients[0]).toMatchObject({
+      quantity: 6,
+      quantityMax: 12,
+      unit: 'scoop',
+    });
+  });
+});

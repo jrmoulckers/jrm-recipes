@@ -7,7 +7,6 @@ import { useLocale, useTranslations } from 'next-intl';
 import { cn } from '~/lib/utils';
 import { HAPTICS, vibrate } from '~/lib/haptics';
 import {
-  convertAmount,
   decomposeMeasure,
   deriveScaleFactor,
   displayUnit,
@@ -17,12 +16,12 @@ import {
   resolveDisplayMeasure,
   scaleQuantity,
   toSystem,
-  toSystemRange,
   toWeight,
   type CustomUnitDef,
   type UnitPrefs,
 } from '~/lib/units';
 import { computeBakersFormula, computeBatchYield } from '~/lib/bakers-math';
+import { measureIngredientRange } from '~/lib/ingredient-measure';
 import { volumeClassForItem } from '~/lib/food-units';
 import { type UnitSystem } from '~/lib/cook-state';
 import { formatList } from '~/lib/i18n-format';
@@ -196,55 +195,6 @@ function measure(
   return converted ? { q: converted.quantity, unit: converted.unit } : { q, unit };
 }
 
-/**
- * Convert a *ranged* amount (min…max) as a coherent whole so both ends land on
- * one shared unit and round together (#51). Converting the max independently via
- * {@link measure} could pick a different friendly unit or rounding for the high
- * end (e.g. "1 cup–1 quart"). Routing us/metric through {@link toSystemRange}
- * keeps the range on the low end's unit. Original/grams pass-throughs stay
- * coherent because both ends share one unit already.
- */
-function measureRange(
-  q: number | null,
-  qMax: number | null,
-  unit: string | null,
-  system: System,
-  item: string,
-  prefs?: UnitPrefs,
-  customs?: readonly CustomUnitDef[],
-): { q: number | null; qMax: number | null; unit: string } {
-  if (q == null) return { q: null, qMax: null, unit: unit ?? '' };
-  if (system === 'original' || !unit) return { q, qMax, unit: unit ?? '' };
-  if (system === 'grams') {
-    const grams = toWeight(q, unit, item);
-    if (grams == null) return { q, qMax, unit };
-    const gramsMax = qMax != null ? toWeight(qMax, unit, item) : null;
-    return { q: grams, qMax: gramsMax, unit: 'g' };
-  }
-  // us/metric with the viewer's prefs: resolve the low end to the target unit,
-  // then bring the high end onto that same unit so the range stays coherent.
-  if (prefs) {
-    const low = resolveDisplayMeasure(
-      q,
-      unit,
-      effectivePrefs(prefs, system),
-      customs,
-      volumeClassForItem(item),
-    );
-    if (!low) return { q, qMax, unit };
-    const hi = qMax != null ? convertAmount(qMax, unit, low.unit, customs) : null;
-    return {
-      q: low.quantity,
-      qMax: qMax != null ? (hi ?? qMax) : null,
-      unit: low.unit,
-    };
-  }
-  const range = toSystemRange(q, qMax, unit, system);
-  return range
-    ? { q: range.quantity, qMax: range.quantityMax, unit: range.unit }
-    : { q, qMax, unit };
-}
-
 function amountLabel(
   ing: PanelIngredient,
   factor: number,
@@ -257,7 +207,7 @@ function amountLabel(
 ) {
   const q = scaleQuantity(ing.quantity, factor);
   const qMax = scaleQuantity(ing.quantityMax, factor);
-  const m = measureRange(q, qMax, ing.unit, system, ing.item, prefs, customs);
+  const m = measureIngredientRange(q, qMax, ing.unit, system, ing.item, prefs, customs);
   const mMax = m.qMax != null ? { q: m.qMax, unit: m.unit } : null;
   if (m.q == null) {
     return {
