@@ -542,7 +542,9 @@ export function RecipeSearchControls({
   for (const diet of activeSearch.diets) {
     activeChips.push({
       key: `diet:${diet}`,
-      label: t('chip.diet', { value: DIETARY_TAG_LABELS[diet] }),
+      label: t('chip.diet', {
+        value: tNames.has(diet) ? tNames(diet) : DIETARY_TAG_LABELS[diet],
+      }),
       onRemove: () =>
         pushListParam(
           'diet',
