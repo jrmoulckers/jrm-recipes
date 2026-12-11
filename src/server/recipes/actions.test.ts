@@ -44,10 +44,11 @@ const {
   diagnosticLines: [] as string[],
 }));
 
-vi.mock('node:fs', async (original) => ({
-  ...(await original<typeof FsModule>()),
-  writeSync: diagnosticWrite,
-}));
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof FsModule>();
+  const filesystem = { ...actual, writeSync: diagnosticWrite };
+  return { ...filesystem, default: filesystem };
+});
 vi.mock('~/server/rate-limit', async (original) => ({
   ...(await original<typeof RateLimitModule>()),
   checkRateLimit: rateMock,
@@ -419,32 +420,29 @@ describe('activation funnel: first_recipe_created (#328)', () => {
       vi.unstubAllGlobals();
     });
 
-    it(
-      'emits the exact action-owned phase sequence through the actual exported entrypoint',
-      async () => {
-        const result = await createRecipeAction(fixture);
-        expect(result).toEqual({ ok: true, id: 'rec_1', slug: 'apple-pie', cook: undefined });
-        expect(createRecipeMock).toHaveBeenCalledExactlyOnceWith(fixture, { id: 'user_1' });
-        const phases = captured().filter((r) => r.event === 'recipe_create_ci_phase');
-        expect(phases.map((r) => r.phase)).toEqual([
-          'action_entered',
-          'handler_entered',
-          'limit_entered',
-          'limit_returned',
-          'revalidation_entered',
-          'revalidation_returned',
-          'handler_ok_ready',
-          'action_settled',
-        ]);
-        expect(
-          phases.every(
-            (r) => r.attribution === 'fixture_candidate' && r.fixture_nonce === 1234567890123,
-          ),
-        ).toBe(true);
-        expect(phases.at(-1)).toMatchObject({ outcome: 'ok' });
-        expect(diagnosticLines.join('')).not.toMatch(/E2E target bounds|rec_1|apple-pie|user_1/);
-      },
-    );
+    it('wires the exported createRecipeAction to its exact action-owned phases', async () => {
+      const result = await createRecipeAction(fixture);
+      expect(result).toEqual({ ok: true, id: 'rec_1', slug: 'apple-pie', cook: undefined });
+      expect(createRecipeMock).toHaveBeenCalledExactlyOnceWith(fixture, { id: 'user_1' });
+      const phases = captured().filter((r) => r.event === 'recipe_create_ci_phase');
+      expect(phases.map((r) => r.phase)).toEqual([
+        'action_entered',
+        'handler_entered',
+        'limit_entered',
+        'limit_returned',
+        'revalidation_entered',
+        'revalidation_returned',
+        'handler_ok_ready',
+        'action_settled',
+      ]);
+      expect(
+        phases.every(
+          (r) => r.attribution === 'fixture_candidate' && r.fixture_nonce === 1234567890123,
+        ),
+      ).toBe(true);
+      expect(phases.at(-1)).toMatchObject({ outcome: 'ok' });
+      expect(diagnosticLines.join('')).not.toMatch(/E2E target bounds|rec_1|apple-pie|user_1/);
+    });
 
     it('keeps identity and creator-namespace awaits pending', async () => {
       const identity = hold<{ id: string }>();

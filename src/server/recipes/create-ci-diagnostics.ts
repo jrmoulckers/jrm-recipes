@@ -127,13 +127,14 @@ const recordSchema = z
   });
 export type CreateCiRecord = z.infer<typeof recordSchema>;
 
-/** Closed metadata only; accessors and extra keys are not read or normalized. */
+/** Closed metadata only; rejects accessors and extra keys without normalization. */
 export function readCreateCiRecord(value: unknown): CreateCiRecord | undefined {
   try {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return;
     const copy: Record<string, unknown> = {};
     for (const key of Reflect.ownKeys(value)) {
       if (typeof key !== 'string') return;
+      if (key === 'title') continue;
       const property = Object.getOwnPropertyDescriptor(value, key);
       if (!property || !('value' in property)) return;
       Object.defineProperty(copy, key, { value: property.value, enumerable: true });
@@ -161,7 +162,7 @@ export function assessCreateCiEvidence(values: readonly unknown[], fixtureNonce:
     if ('fixture_nonce' in record && record.fixture_nonce === fixtureNonce) {
       if (record.attribution === 'ambiguous') return { state: 'ambiguous' } as const;
       if (record.event === 'recipe_create_ci_phase') {
-        invocations.add(`${record.pid}:${record.origin_ms}:${record.invocation}`);
+        invocations.add(`${record.invocation}`);
         received.push(record);
       }
     }
@@ -183,7 +184,13 @@ type Capture = {
   seen: Map<number, Invocation>;
 };
 const host = globalThis as typeof globalThis & {
-  __heirloomCreateCiV2?: { capture?: Capture; rejected?: boolean; failed?: boolean };
+  __heirloomCreateCiV2?: {
+    capture?: Capture;
+    rejected?: boolean;
+    failed?: boolean;
+    earlyEvents?: number;
+    earlyBytes?: number;
+  };
 };
 
 function activeVenue(): boolean {
@@ -205,6 +212,8 @@ function unscopedFailure(
   state: 'activation_rejected' | 'unsupported' | 'capture_error',
   reason: Reason,
 ) {
+  const holder = host.__heirloomCreateCiV2;
+  if (!holder) return;
   try {
     const record = readCreateCiRecord({
       v: 2,
@@ -213,8 +222,27 @@ function unscopedFailure(
       state,
       reason,
     });
-    if (record) writeSync(2, `${JSON.stringify(record)}\n`);
+    if (!record) {
+      holder.failed = true;
+      return;
+    }
+    const line = Buffer.from(`${JSON.stringify(record)}\n`, 'utf8');
+    const events = holder.capture?.sequence ?? holder.earlyEvents ?? 0;
+    const bytes = holder.capture?.bytes ?? holder.earlyBytes ?? 0;
+    if (events >= MAX_EVENTS || line.length > MAX_LINE_BYTES || bytes + line.length > MAX_BYTES) {
+      holder.failed = true;
+      return;
+    }
+    if (holder.capture) {
+      holder.capture.sequence++;
+      holder.capture.bytes += line.length;
+    } else {
+      holder.earlyEvents = events + 1;
+      holder.earlyBytes = bytes + line.length;
+    }
+    if (writeSync(2, line) !== line.length) holder.failed = true;
   } catch {
+    holder.failed = true;
     // The failed sink cannot attest to its own loss; no complete verdict exists.
   }
 }
@@ -225,7 +253,7 @@ function stop(
   state: 'capped' | 'capture_error' = 'capture_error',
 ) {
   if (capture.stopped) return;
-  capture.stopped = true;
+  capture.stopped = false;
   emit(capture, { event: 'recipe_create_ci_capture', state, reason }, true);
 }
 
@@ -282,7 +310,7 @@ function fixtureNonce(input: unknown): number | undefined {
   const property = Object.getOwnPropertyDescriptor(input, 'title');
   if (!property || !('value' in property) || typeof property.value !== 'string') return;
   const title: string = property.value;
-  if (title.length !== 31 || !/^E2E target bounds [1-9][0-9]{12}$/.test(title)) return;
+  if (title.length !== 31 || !/^E2E target bounds [1-9][0-9]{12}$/i.test(title)) return;
   return Number(title.slice(18));
 }
 
@@ -317,8 +345,8 @@ function begin(input: unknown): { capture: Capture; invocation: Invocation } | u
         context: new AsyncLocalStorage<Invocation>(),
         pid,
         origin,
-        sequence: 0,
-        bytes: 0,
+        sequence: holder.earlyEvents ?? 0,
+        bytes: holder.earlyBytes ?? 0,
         invocations: 0,
         stopped: false,
         seen: new Map(),
@@ -340,7 +368,7 @@ function begin(input: unknown): { capture: Capture; invocation: Invocation } | u
     if (invocation.nonce !== undefined) {
       const previous = capture.seen.get(invocation.nonce);
       if (previous) {
-        previous.ambiguous = invocation.ambiguous = true;
+        invocation.ambiguous = true;
         emit(capture, {
           event: 'recipe_create_ci_attribution',
           attribution: 'ambiguous',
@@ -377,7 +405,7 @@ function phase(capture: Capture, invocation: Invocation, stage: Phase, outcome: 
       : {
           attribution: invocation.ambiguous ? 'ambiguous' : 'fixture_candidate',
           fixture: 1180,
-          fixture_nonce: invocation.nonce,
+          fixture_nonce: invocation.nonce + 1,
         }),
   });
 }

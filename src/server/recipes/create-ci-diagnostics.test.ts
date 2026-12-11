@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import fs, { writeSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
 import type * as FsModule from 'node:fs';
 import type * as PerfModule from 'node:perf_hooks';
 
@@ -7,19 +10,21 @@ const { write, clock, delivered } = vi.hoisted(() => ({
   clock: { now: vi.fn(() => 10), origin: 1000 },
   delivered: [] as string[],
 }));
-vi.mock('node:fs', async (original) => ({
-  ...(await original<typeof FsModule>()),
-  writeSync: write,
-}));
-vi.mock('node:perf_hooks', async (original) => ({
-  ...(await original<typeof PerfModule>()),
-  performance: {
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof FsModule>();
+  const filesystem = { ...actual, writeSync: write };
+  return { ...filesystem, default: filesystem };
+});
+vi.mock('node:perf_hooks', async (original) => {
+  const actual = await original<typeof PerfModule>();
+  const meter = {
     now: clock.now,
     get timeOrigin() {
       return clock.origin;
     },
-  },
-}));
+  };
+  return { ...actual, performance: meter, default: { ...actual, performance: meter } };
+});
 
 import {
   assessCreateCiEvidence,
@@ -71,6 +76,10 @@ beforeEach(() => {
     delivered.push(line.toString());
     return Buffer.byteLength(line);
   });
+  expect(writeSync).toBe(write);
+  expect(fs.writeSync).toBe(write);
+  expect(performance.now).toBe(clock.now);
+  expect(performance.timeOrigin).toBe(clock.origin);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -276,17 +285,34 @@ describe('bounded create observation', () => {
   });
 
   it('treats cross-process/origin reuse and explicit duplicate controls as ambiguous', async () => {
-    await observeCreateRecipe(input, () => Promise.resolve(success));
-    const original = records();
+    const original = [
+      {
+        v: 2,
+        event: 'recipe_create_ci_phase',
+        coverage: 'prefix_only',
+        attribution: 'fixture_candidate',
+        fixture: 1180,
+        fixture_nonce: 1234567890123,
+        pid: 1,
+        origin_ms: 1000,
+        seq: 1,
+        mono_us: 10,
+        invocation: 1,
+        phase: 'write_returned',
+        outcome: 'reached',
+      },
+    ];
     const secondProcess = original.map((r) => ('pid' in r ? { ...r, pid: r.pid + 1 } : r));
     const secondOrigin = original.map((r) =>
       'origin_ms' in r ? { ...r, origin_ms: r.origin_ms + 1 } : r,
     );
+    expect(assessCreateCiEvidence(original, 1234567890123).state).toBe('fixture_candidate');
     for (const other of [secondProcess, secondOrigin]) {
       expect(assessCreateCiEvidence([...original, ...other], 1234567890123)).toEqual({
         state: 'ambiguous',
       });
     }
+    await observeCreateRecipe(input, () => Promise.resolve(success));
     await observeCreateRecipe(input, () => Promise.resolve(success));
     expect(records()).toContainEqual(
       expect.objectContaining({
@@ -404,10 +430,29 @@ describe('bounded create observation', () => {
       encode.mockRestore();
     }
     expect(await pending).toBe(success);
-    expect(records()).toContainEqual(
-      expect.objectContaining({ state: 'capped', reason: 'bytes' }),
-    );
+    expect(records()).toContainEqual(expect.objectContaining({ state: 'capped', reason: 'bytes' }));
     expect(delivered.every((line) => Buffer.byteLength(line) <= 512)).toBe(true);
+  });
+
+  it('preserves one invocation and its promise when context setup is unsupported', async () => {
+    const original = Promise.resolve(success);
+    const operation = vi.fn(() => original);
+    const context = vi.spyOn(AsyncLocalStorage.prototype, 'run').mockImplementationOnce(() => {
+      throw new Error('CANARY_CONTEXT');
+    });
+    let returned: Promise<typeof success>;
+    try {
+      returned = observeCreateRecipe(input, operation);
+    } finally {
+      context.mockRestore();
+    }
+    expect(returned).toBe(original);
+    expect(await returned).toBe(success);
+    expect(operation).toHaveBeenCalledOnce();
+    expect(records()).toContainEqual(
+      expect.objectContaining({ state: 'capture_error', reason: 'runtime_unavailable' }),
+    );
+    expect(delivered.join('')).not.toContain('CANARY');
   });
 
   it('rejects malformed phases before emission without leaking their contents', async () => {
@@ -446,6 +491,9 @@ describe('bounded create observation', () => {
   });
 
   it('caps records, line bytes and total bytes including the terminal control', async () => {
+    vi.stubEnv('GITHUB_JOB', 'not-e2e');
+    await observeCreateRecipe({}, () => Promise.resolve(success));
+    vi.stubEnv('GITHUB_JOB', 'e2e');
     for (let i = 0; i < 256; i++) {
       await observeCreateRecipe({}, async () => {
         for (let j = 0; j < 14; j++) recordCreatePhase('handler_entered');

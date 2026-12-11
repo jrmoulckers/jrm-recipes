@@ -28,10 +28,11 @@ const { dbMock, resolveMock, refreshMock, timeline, diagnosticWrite, diagnosticL
   }),
 );
 
-vi.mock('node:fs', async (original) => ({
-  ...(await original<typeof FsModule>()),
-  writeSync: diagnosticWrite,
-}));
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof FsModule>();
+  const filesystem = { ...actual, writeSync: diagnosticWrite };
+  return { ...filesystem, default: filesystem };
+});
 vi.mock('~/server/db', () => ({
   db: dbMock,
   isDbConfigured: () => true,
