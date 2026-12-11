@@ -45,7 +45,6 @@ test('bug #1180: detail and Cook reject unsupported targets and honor valid frac
   await page.getByPlaceholder('e.g. 2 or 1 1/2', { exact: true }).fill('400');
   await page.getByPlaceholder('e.g. cups', { exact: true }).fill('g');
   await page.getByPlaceholder(/Whisk the eggs and sugar/).fill('Cook the spaghetti.');
-  let primaryFailed = false;
   try {
     await page.getByRole('button', { name: 'Save recipe', exact: true }).click();
     await expect(page).toHaveURL(/\/recipes\/home-cook\/[^/]+$/);
@@ -60,91 +59,90 @@ test('bug #1180: detail and Cook reject unsupported targets and honor valid frac
       .getByRole('button', { name: 'Ingredients list and recipe scaling', exact: true })
       .click();
     await checkTargetBounds(page.getByRole('dialog'));
-  } catch (error) {
-    primaryFailed = true;
-    throw error;
   } finally {
     if (process.env.RECIPE_CREATE_CI_DIAGNOSTICS === '1') {
-      try {
-        await retainCreateFixtureKey(testInfo, title);
-      } catch (error) {
-        if (!primaryFailed) throw error;
-        console.error('CI fixture-key receipt failed; preserving the original test failure.');
-      }
+      await retainCreateFixtureKey(testInfo, title);
     }
   }
 });
 
-async function retainCreateFixtureKey(testInfo: TestInfo, title: string) {
-  const declaration = (name: string) => Object.getOwnPropertyDescriptor(process.env, name)?.value;
-  if (
-    process.env.GITHUB_ACTIONS !== 'true' ||
-    process.env.CI !== 'true' ||
-    process.env.GITHUB_JOB !== 'e2e' ||
-    process.env.E2E_DISPOSABLE_DATABASE !== '1' ||
-    process.env.E2E_IDENTITY_SELECTOR !== '1' ||
-    declaration('NEXT_PUBLIC_DEV_AUTH_BYPASS') !== '1' ||
-    process.env.SKIP_ENV_VALIDATION !== '1' ||
-    declaration('NEXT_PUBLIC_APP_URL') !== 'http://localhost:3000' ||
-    process.env.VERCEL !== undefined ||
-    process.env.VERCEL_ENV !== undefined
-  ) {
-    throw new Error('CI fixture-key receipt requires the owned synthetic venue.');
-  }
-
-  await test.step('CI #1312 receipt binds the existing Save key', async () => {
+export async function retainCreateFixtureKey(
+  testInfo: Pick<TestInfo, 'attach' | 'annotations' | 'workerIndex' | 'retry'>,
+  title: string,
+) {
+  if (process.env.RECIPE_CREATE_CI_DIAGNOSTICS !== '1') return;
+  const unavailable = (
+    reason: 'venue_unavailable' | 'invalid_key' | 'invalid_receipt' | 'capped' | 'capture_error',
+  ) => {
+    try {
+      testInfo.annotations.push({ type: 'recipe-create-ci-key-unavailable', description: reason });
+    } catch {
+      try {
+        console.error('CI fixture-key availability reporting is unavailable.');
+      } catch {
+        // A failed reporting channel must not change the original journey.
+      }
+    }
+  };
+  try {
+    const declaration = (name: string): string | undefined => {
+      const property = Object.getOwnPropertyDescriptor(process.env, name);
+      return property && 'value' in property && typeof property.value === 'string'
+        ? property.value
+        : undefined;
+    };
+    if (
+      process.env.GITHUB_ACTIONS !== 'true' ||
+      process.env.CI !== 'true' ||
+      process.env.GITHUB_JOB !== 'e2e' ||
+      process.env.E2E_DISPOSABLE_DATABASE !== '1' ||
+      process.env.E2E_IDENTITY_SELECTOR !== '1' ||
+      declaration('NEXT_PUBLIC_DEV_AUTH_BYPASS') !== '1' ||
+      process.env.SKIP_ENV_VALIDATION !== '1' ||
+      declaration('NEXT_PUBLIC_APP_URL') !== 'http://localhost:3000' ||
+      process.env.VERCEL !== undefined ||
+      process.env.VERCEL_ENV !== undefined
+    ) {
+      unavailable('venue_unavailable');
+      return;
+    }
     const match = title.length === 31 ? /^E2E target bounds ([1-9][0-9]{12})$/.exec(title) : null;
-    if (!match) throw new Error('CI fixture-key grammar is unavailable.');
-    const expected = {
+    if (!match) {
+      unavailable('invalid_key');
+      return;
+    }
+    const receipt = {
       schema: 1,
       fixture: 1180,
-      fixture_nonce: Number(title.slice(18)),
+      fixture_nonce: Number(match[1]),
       worker: testInfo.workerIndex,
       retry: testInfo.retry,
       save: 1,
     };
-    const receipt = { ...expected, fixture_nonce: Number(match[1]) };
     const valid =
-      Object.values(expected).every(Number.isSafeInteger) &&
-      expected.fixture_nonce >= 1000000000000 &&
-      expected.fixture_nonce <= 9999999999999 &&
-      expected.worker >= 0 &&
-      expected.worker <= 65535 &&
-      expected.retry >= 0 &&
-      expected.retry <= 2;
-    expect(valid, 'CI #1312 receipt has bounded numeric fields').toBe(true);
-    const keys = Object.keys(expected) as (keyof typeof expected)[];
-    const select = (candidates: readonly unknown[]) => {
-      if (candidates.length !== 1) return;
-      const candidate = candidates[0];
-      if (
-        typeof candidate !== 'object' ||
-        candidate === null ||
-        Reflect.ownKeys(candidate).length !== keys.length
-      ) {
-        return;
-      }
-      for (const key of keys) {
-        const property = Object.getOwnPropertyDescriptor(candidate, key);
-        if (!property || !('value' in property) || property.value !== expected[key]) return;
-      }
-      return expected;
-    };
-    const selected = select([receipt]);
-    expect(Boolean(selected), 'CI #1312 receipt matches the existing Save key').toBe(true);
-    const other = expected.fixture_nonce === 1000000000000 ? 1000000000001 : 1000000000000;
-    expect(
-      select([{ ...receipt, fixture_nonce: other }]),
-      'CI #1312 rejects a substituted Save key',
-    ).toBeUndefined();
-    const missing = Object.fromEntries(
-      Object.entries(receipt).filter(([key]) => key !== 'fixture_nonce'),
-    );
-    expect(select([missing]), 'CI #1312 rejects a missing Save key').toBeUndefined();
-    expect(select([receipt, receipt]), 'CI #1312 rejects duplicate key receipts').toBeUndefined();
-    if (!selected) throw new Error('CI fixture-key receipt is unavailable.');
-    const body = Buffer.from(JSON.stringify(selected), 'utf8');
-    expect(body.byteLength <= 512, 'CI #1312 receipt is at most 512 UTF-8 bytes').toBe(true);
+      Object.keys(receipt).length === 6 &&
+      Object.values(receipt).every(Number.isSafeInteger) &&
+      receipt.schema === 1 &&
+      receipt.fixture === 1180 &&
+      receipt.save === 1 &&
+      receipt.fixture_nonce === Number(title.slice(18)) &&
+      receipt.fixture_nonce >= 1000000000000 &&
+      receipt.fixture_nonce <= 9999999999999 &&
+      receipt.worker >= 0 &&
+      receipt.worker <= 65535 &&
+      receipt.retry >= 0 &&
+      receipt.retry <= 2;
+    if (!valid) {
+      unavailable('invalid_receipt');
+      return;
+    }
+    const body = Buffer.from(JSON.stringify(receipt), 'utf8');
+    if (body.byteLength > 512) {
+      unavailable('capped');
+      return;
+    }
     await testInfo.attach('recipe-create-ci-fixture-key', { body, contentType: 'application/json' });
-  });
+  } catch {
+    unavailable('capture_error');
+  }
 }

@@ -4,12 +4,29 @@ import fs, { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import type * as FsModule from 'node:fs';
 import type * as PerfModule from 'node:perf_hooks';
+import type { TestInfo } from '@playwright/test';
 
-const { write, clock, delivered } = vi.hoisted(() => ({
+const { write, clock, delivered, journeys, journeyTimeout } = vi.hoisted(() => ({
   write: vi.fn(),
   clock: { now: vi.fn(() => 10), origin: 1000 },
   delivered: [] as string[],
+  journeys: [] as unknown[],
+  journeyTimeout: vi.fn(),
 }));
+vi.mock('@playwright/test', () => {
+  const playwright = {
+    test: Object.assign(
+      (_title: unknown, journey: unknown) => {
+        journeys.push(journey);
+      },
+      { setTimeout: journeyTimeout },
+    ),
+    expect: () => {
+      throw new Error('Unexpected browser assertion in the synthetic receipt control');
+    },
+  };
+  return { ...playwright, default: playwright };
+});
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof FsModule>();
   const filesystem = { ...actual, writeSync: write };
@@ -33,6 +50,7 @@ import {
   recordCreatePhase,
   type CreateCiRecord,
 } from './create-ci-diagnostics';
+import { retainCreateFixtureKey } from '../../../tests/e2e/bug-1180.spec';
 
 const venue = {
   RECIPE_CREATE_CI_DIAGNOSTICS: '1',
@@ -653,5 +671,189 @@ describe('bounded create observation', () => {
       state: 'unknown',
       reason: 'capped',
     });
+  });
+});
+
+describe('actual existing-case receipt producer', () => {
+  const expected = {
+    schema: 1,
+    fixture: 1180,
+    fixture_nonce: 1234567890123,
+    worker: 0,
+    retry: 0,
+    save: 1,
+  };
+  function reporter() {
+    return {
+      workerIndex: 0,
+      retry: 0,
+      annotations: [] as TestInfo['annotations'],
+      attach: vi.fn<TestInfo['attach']>().mockResolvedValue(undefined),
+    };
+  }
+  function packet(info: ReturnType<typeof reporter>) {
+    expect(info.attach, 'the selected Save has exactly one receipt').toHaveBeenCalledOnce();
+    const call = info.attach.mock.calls[0];
+    expect(call?.[0]).toBe('recipe-create-ci-fixture-key');
+    expect(call?.[1]?.contentType).toBe('application/json');
+    const body = call?.[1]?.body;
+    if (!Buffer.isBuffer(body)) throw new Error('Missing numeric fixture receipt buffer');
+    expect(body.byteLength).toBeLessThanOrEqual(512);
+    const data: unknown = JSON.parse(body.toString('utf8'));
+    expect(data, 'receipt is exactly the selected existing Save key').toEqual(expected);
+    expect(body.toString('utf8')).not.toMatch(/E2E target bounds|CANARY|https?:|error|title/);
+    return data as typeof expected;
+  }
+
+  it('retains the real producer numeric schema and joins only the selected Save', async () => {
+    const info = reporter();
+    await retainCreateFixtureKey(info, input.title);
+    const receipt = packet(info);
+    expect(info.annotations).toEqual([]);
+    await observeCreateRecipe(input, async () => {
+      recordCreatePhase('write_returned');
+      return success;
+    });
+    await observeCreateRecipe({ title: 'E2E target bounds 1234567890124' }, async () => {
+      recordCreatePhase('nutrition_entered');
+      return success;
+    });
+    const selected = assessCreateCiEvidence(records(), receipt.fixture_nonce);
+    expect(selected.state).toBe('fixture_candidate');
+    if (selected.state === 'fixture_candidate') {
+      expect(selected.records).toContainEqual(
+        expect.objectContaining({ invocation: 1, phase: 'write_returned' }),
+      );
+      expect(
+        selected.records.every(
+          (record) => 'fixture_nonce' in record && record.fixture_nonce === expected.fixture_nonce,
+        ),
+      ).toBe(true);
+    }
+    const wrong = { ...receipt, fixture_nonce: 1234567890124 };
+    const assertSelected = (receipts: readonly unknown[]) => {
+      expect(receipts, 'join requires the selected case key, not another create').toEqual([expected]);
+    };
+    expect(() => assertSelected([receipt])).not.toThrow();
+    expect(() => assertSelected([wrong])).toThrow();
+    const missing = { ...receipt, fixture_nonce: undefined };
+    expect(() => assertSelected([missing])).toThrow();
+    expect(() => assertSelected([receipt, receipt])).toThrow();
+  });
+
+  it('off mode performs no receipt inspection or reporter work', async () => {
+    vi.stubEnv('RECIPE_CREATE_CI_DIAGNOSTICS', undefined);
+    const info = reporter();
+    const inspect = vi.fn(() => {
+      throw new Error('CANARY_INSPECTION');
+    });
+    const title = new Proxy({}, { get: inspect });
+    await retainCreateFixtureKey(new Proxy(info, { get: inspect }), title as never);
+    expect(inspect).not.toHaveBeenCalled();
+    expect(info.attach).not.toHaveBeenCalled();
+    expect(info.annotations).toEqual([]);
+  });
+
+  it.each([
+    ['CI', undefined],
+    ['VERCEL', '1'],
+    ['NEXT_PUBLIC_DEV_AUTH_BYPASS', undefined],
+    ['NEXT_PUBLIC_APP_URL', 'not-the-loopback-declaration'],
+  ] as const)('rejects receipt venue %s before inspecting a key', async (key, value) => {
+    vi.stubEnv(key, value);
+    const info = reporter();
+    const inspect = vi.fn(() => {
+      throw new Error('CANARY_KEY');
+    });
+    await retainCreateFixtureKey(info, new Proxy({}, { get: inspect }) as never);
+    expect(inspect).not.toHaveBeenCalled();
+    expect(info.attach).not.toHaveBeenCalled();
+    expect(info.annotations).toEqual([
+      { type: 'recipe-create-ci-key-unavailable', description: 'venue_unavailable' },
+    ]);
+  });
+
+  it.each(['invalid_key', 'invalid_context', 'capture_error'] as const)(
+    'reports fixed %s availability without changing an outcome',
+    async (failure) => {
+      const info = reporter();
+      if (failure === 'invalid_context') info.workerIndex = 65536;
+      if (failure === 'capture_error') {
+        info.attach.mockRejectedValueOnce(new Error('CANARY_REPORTER'));
+      }
+      await expect(
+        retainCreateFixtureKey(
+          info,
+          failure === 'invalid_key' ? 'CANARY_PRIVATE_TITLE' : input.title,
+        ),
+      ).resolves.toBeUndefined();
+      expect(info.annotations).toEqual([
+        {
+          type: 'recipe-create-ci-key-unavailable',
+          description: failure === 'invalid_context' ? 'invalid_receipt' : failure,
+        },
+      ]);
+      if (failure !== 'capture_error') expect(info.attach).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses oversized receipt encoding without a reporter attachment', async () => {
+    const info = reporter();
+    const encode = vi.spyOn(Buffer, 'from').mockReturnValueOnce(Buffer.alloc(513));
+    try {
+      await expect(retainCreateFixtureKey(info, input.title)).resolves.toBeUndefined();
+    } finally {
+      encode.mockRestore();
+    }
+    expect(info.attach).not.toHaveBeenCalled();
+    expect(info.annotations).toEqual([
+      { type: 'recipe-create-ci-key-unavailable', description: 'capped' },
+    ]);
+  });
+
+  it('does not throw even if attachment, annotation and fallback reporting fail', async () => {
+    const info = reporter();
+    info.attach.mockRejectedValueOnce(new Error('CANARY_ATTACHMENT'));
+    vi.spyOn(info.annotations, 'push').mockImplementation(() => {
+      throw new Error('CANARY_ANNOTATION');
+    });
+    const notify = vi.spyOn(console, 'error').mockImplementation(() => {
+      throw new Error('CANARY_FALLBACK');
+    });
+    await expect(retainCreateFixtureKey(info, input.title)).resolves.toBeUndefined();
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      'CI fixture-key availability reporting is unavailable.',
+    );
+  });
+
+  it('preserves the original journey primary when receipt attachment fails', async () => {
+    expect(journeys).toHaveLength(1);
+    const journey = journeys[0];
+    if (typeof journey !== 'function') throw new Error('Existing journey was not registered');
+    const primary = new Error('CANARY_ORIGINAL_SAVE');
+    const fill = vi.fn().mockResolvedValue(undefined);
+    const click = vi.fn().mockRejectedValue(primary);
+    const page = {
+      goto: vi.fn().mockResolvedValue(undefined),
+      getByPlaceholder: vi.fn(() => ({ fill })),
+      getByRole: vi.fn(() => ({ click })),
+    };
+    const info = reporter();
+    info.attach.mockRejectedValueOnce(new Error('CANARY_ATTACHMENT'));
+    const pending: unknown = Reflect.apply(journey, undefined, [{ page }, info]);
+    await expect(pending).rejects.toBe(primary);
+    expect(fill).toHaveBeenCalledTimes(5);
+    expect(click).toHaveBeenCalledOnce();
+    expect(page.goto).toHaveBeenCalledExactlyOnceWith('/recipes/new');
+    expect(page.getByRole).toHaveBeenCalledExactlyOnceWith('button', {
+      name: 'Save recipe',
+      exact: true,
+    });
+    expect(info.annotations).toEqual([
+      {
+        type: 'recipe-create-ci-key-unavailable',
+        description: 'capture_error',
+      },
+    ]);
   });
 });

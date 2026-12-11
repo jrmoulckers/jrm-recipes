@@ -202,9 +202,10 @@ const host = globalThis as typeof globalThis & {
 function runtimePublicDeclaration(
   name: 'NEXT_PUBLIC_DEV_AUTH_BYPASS' | 'NEXT_PUBLIC_APP_URL',
 ): string | undefined {
-  return name === 'NEXT_PUBLIC_DEV_AUTH_BYPASS'
-    ? process.env.NEXT_PUBLIC_DEV_AUTH_BYPASS
-    : process.env.NEXT_PUBLIC_APP_URL;
+  const property = Object.getOwnPropertyDescriptor(process.env, name);
+  return property && 'value' in property && typeof property.value === 'string'
+    ? property.value
+    : undefined;
 }
 
 function activeVenue(): boolean {
