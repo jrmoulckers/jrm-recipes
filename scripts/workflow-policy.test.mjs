@@ -28,6 +28,7 @@ const [ci, release, keepWarm, deployWatch, prConflicts, rawDeploy, rawLighthouse
 const lighthouse = rawLighthouse.replace(/'/g, '"');
 const packageBuild = rawPackageBuild.replace(/'/g, '"');
 const deploy = rawDeploy.replace(/\s+/g, ' ');
+const playwright = await readFile(resolve('playwright.config.ts'), 'utf8');
 
 // Returns the body of one trigger under `on:`, or null when that trigger is not
 // declared. Returning null rather than '' is deliberate: the caller below bans a
@@ -58,7 +59,124 @@ function jobBlocks(workflow) {
   }));
 }
 
+function recipeCreateFindings(workflow, config) {
+  const findings = [];
+  const job = jobBlocks(workflow).find(({ name }) => name === 'e2e');
+  if (!job) return ['e2e'];
+  const starts = [...job.body.matchAll(/^ {6}- name: ([^\n]+)$/gm)];
+  const steps = starts.map((match, index) => ({
+    name: match[1],
+    body: job.body.slice(match.index, starts[index + 1]?.index ?? job.body.length),
+  }));
+  const step = (name) => steps.find((s) => s.name === name)?.body ?? '';
+  const prepare = step('Determine recipe-create diagnostic applicability');
+  const probe = step('Prove same-run compiled recipe-create guard');
+  const execute = step('E2E tests');
+  const retain = step('Retain bounded recipe-create evidence');
+  if (
+    !prepare.includes('id: recipe-create') ||
+    !prepare.includes('run: node scripts/recipe-create-evidence.mjs prepare')
+  )
+    findings.push('applicability');
+  if (!probe.includes('run: node scripts/recipe-create-compiled-probe.mjs'))
+    findings.push('compiled');
+  if (
+    !execute.includes('run: pnpm test:e2e:bug') ||
+    !execute.includes(
+      "RECIPE_CREATE_CI_DIAGNOSTICS: ${{ steps.recipe-create.outputs.enabled == 'true' && '1' || '' }}",
+    ) ||
+    !execute.includes('NODE_OPTIONS: --import=./scripts/sitemap-evidence-preload.mjs')
+  )
+    findings.push('activation');
+  if (workflow.match(/^\s+RECIPE_CREATE_CI_DIAGNOSTICS:/gm)?.length !== 1)
+    findings.push('flag-scope');
+  if (
+    !retain.includes('if: always()') ||
+    !retain.includes(
+      'run: node --conditions=react-server --import=tsx scripts/recipe-create-evidence.mjs retain',
+    )
+  )
+    findings.push('retention');
+  const order = [
+    'Restore and verify build output',
+    'Determine recipe-create diagnostic applicability',
+    'Prove same-run compiled recipe-create guard',
+    'E2E tests',
+    'Retain Playwright discovery',
+    'Retain bounded sitemap evidence',
+    'Retain bounded recipe-create evidence',
+    'Upload Playwright report',
+  ].map((name) => steps.findIndex((s) => s.name === name));
+  if (order.some((position, index) => position < 0 || (index > 0 && position <= order[index - 1])))
+    findings.push('order');
+  if (
+    !config.includes("['./scripts/recipe-create-reporter.mjs']") ||
+    !config.includes("...(process.env.RECIPE_CREATE_CI_DIAGNOSTICS === '1'")
+  )
+    findings.push('reporter');
+  const server = config.slice(config.indexOf('webServer:'));
+  if (!server.includes("? { RECIPE_CREATE_CI_DIAGNOSTICS: '1' }"))
+    findings.push('server-inheritance');
+  for (const original of [
+    "['github']",
+    "['html', { open: 'never' }]",
+    "['json', { outputFile: 'playwright-report/results.json' }]",
+  ]) {
+    if (!config.includes(original)) findings.push('companion-reporters');
+  }
+  return findings;
+}
+
 describe('workflow integrity policy', () => {
+  it('wires recipe-create availability without broadening build/unit/discovery environments', () => {
+    expect(recipeCreateFindings(ci, playwright)).toEqual([]);
+    expect(ci).toContain('test-command: pnpm test:bug && pnpm copy:check');
+    const drift = jobBlocks(ci).find(({ name }) => name === 'migration-drift');
+    expect(drift.body).toContain('run: node scripts/recipe-create-evidence.mjs format');
+    expect(drift.body.indexOf('Install dependencies')).toBeLessThan(
+      drift.body.indexOf('Report canonical owned-source formatting'),
+    );
+    const job = jobBlocks(ci).find(({ name }) => name === 'e2e');
+    const upload = job.body.slice(job.body.indexOf('- name: Upload Playwright report'));
+    expect(upload).toContain('path: playwright-report');
+    expect(upload).not.toContain('ci-artifact');
+    expect(upload).not.toContain('retention-days:');
+  });
+
+  it.each([
+    ['compiled', 'node scripts/recipe-create-compiled-probe.mjs', 'node scripts/absent.mjs'],
+    [
+      'retention',
+      'node --conditions=react-server --import=tsx scripts/recipe-create-evidence.mjs retain',
+      'echo omitted',
+    ],
+    [
+      'activation',
+      "RECIPE_CREATE_CI_DIAGNOSTICS: ${{ steps.recipe-create.outputs.enabled == 'true' && '1' || '' }}",
+      'RECIPE_CREATE_CI_DIAGNOSTICS: missing',
+    ],
+    ['applicability', 'run: node scripts/recipe-create-evidence.mjs prepare', 'run: echo omitted'],
+  ])(
+    'detects missing %s dispatch instead of accepting absent-main silence',
+    (finding, from, to) => {
+      expect(ci.split(from)).toHaveLength(2);
+      expect(recipeCreateFindings(ci.replace(from, to), playwright)).toContain(finding);
+    },
+  );
+
+  it('detects removed reporter and removed server forwarding independently', () => {
+    const reporter = "['./scripts/recipe-create-reporter.mjs']";
+    const server = "? { RECIPE_CREATE_CI_DIAGNOSTICS: '1' }";
+    expect(playwright.split(reporter)).toHaveLength(2);
+    expect(playwright.split(server)).toHaveLength(2);
+    expect(recipeCreateFindings(ci, playwright.replace(reporter, "['list']"))).toContain(
+      'reporter',
+    );
+    expect(recipeCreateFindings(ci, playwright.replace(server, '? {}'))).toContain(
+      'server-inheritance',
+    );
+  });
+
   it('scopes sitemap observation to E2E execution and preserves the existing artifact boundary', () => {
     const job = jobBlocks(ci).find(({ name }) => name === 'e2e');
     expect(job).toBeDefined();
