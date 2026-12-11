@@ -1307,7 +1307,9 @@ export function RecipeEditor({
     requestAnimationFrame(() => document.getElementById('recipe-field-servings')?.focus());
   }
 
-  const timersByKey = new Map(steps.map((row) => [row.key, parseStepTimerMinutes(row.timerMinutes)]));
+  const timersByKey = new Map(
+    steps.map((row) => [row.key, parseStepTimerMinutes(row.timerMinutes)]),
+  );
   const invalidTimer = [...timersByKey.values()].some((timer) => !timer.ok);
 
   function reportInvalidTimer() {
@@ -2317,7 +2319,9 @@ export function RecipeEditor({
                                   id={timerFieldId}
                                   value={row.timerMinutes}
                                   aria-invalid={timerError ? true : undefined}
-                                  aria-describedby={timerError ? `${timerFieldId}-error` : undefined}
+                                  aria-describedby={
+                                    timerError ? `${timerFieldId}-error` : undefined
+                                  }
                                   onChange={(e) =>
                                     setSteps((l) =>
                                       l.map((r) =>
@@ -2332,7 +2336,10 @@ export function RecipeEditor({
                                 />
                               </RowField>
                               {timerError ? (
-                                <p id={`${timerFieldId}-error`} className="text-xs text-destructive">
+                                <p
+                                  id={`${timerFieldId}-error`}
+                                  className="text-xs text-destructive"
+                                >
                                   {timerError}
                                 </p>
                               ) : null}

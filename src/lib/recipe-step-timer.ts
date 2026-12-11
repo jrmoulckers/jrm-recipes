@@ -16,8 +16,8 @@ export function parseStepTimerMinutes(
   if (raw.trim() === '') return { ok: true, seconds: undefined };
 
   const minutes = Number(raw);
-  if (!Number.isFinite(minutes)) return { ok: false };
+  if (!Number.isFinite(minutes) || minutes < 0) return { ok: false };
 
   const seconds = Math.round(minutes * 60);
-  return { ok: true, seconds };
+  return isStepTimerSeconds(seconds) ? { ok: true, seconds } : { ok: false };
 }

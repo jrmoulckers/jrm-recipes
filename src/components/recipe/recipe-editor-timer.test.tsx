@@ -73,67 +73,63 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('RecipeEditor step timer boundary (#1229)', () => {
-  it(
-    'blocks malformed, negative and out-of-range Preview; correction retains raw input and renders 90 seconds',
-    async () => {
-      const user = userEvent.setup();
-      renderEditor();
-      fireEvent.change(screen.getByLabelText('Instruction'), {
-        target: { value: 'Rest the batter without losing this instruction.' },
-      });
-      const timer = await openTimer(user);
-      const preview = screen.getByRole('button', { name: 'Preview' });
-      const edit = screen.getByRole('button', { name: 'Edit' });
+  it('blocks malformed, negative and out-of-range Preview; correction retains raw input and renders 90 seconds', async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    fireEvent.change(screen.getByLabelText('Instruction'), {
+      target: { value: 'Rest the batter without losing this instruction.' },
+    });
+    const timer = await openTimer(user);
+    const preview = screen.getByRole('button', { name: 'Preview' });
+    const edit = screen.getByRole('button', { name: 'Edit' });
 
-      for (const raw of invalidDrafts) {
-        fireEvent.change(timer, { target: { value: raw } });
-        await user.click(preview);
-
-        expect(preview).toHaveAttribute('aria-pressed', 'false');
-        expect(edit).toHaveAttribute('aria-pressed', 'true');
-        expect(timer).toHaveValue(raw);
-        expect(timer).toHaveAttribute('aria-invalid', 'true');
-        const descriptionId = timer.getAttribute('aria-describedby');
-        expect(descriptionId).toBe(`${timer.id}-error`);
-        expect(document.getElementById(descriptionId!)).toHaveTextContent(/nonnegative/);
-        const summary = screen.getByRole('alert');
-        await waitFor(() => expect(summary).toHaveFocus());
-        const link = within(summary).getByRole('link', { name: 'Step 1 timer' });
-        expect(link).toHaveAttribute('href', `#${timer.id}`);
-        await user.click(link);
-        await waitFor(() => expect(timer).toHaveFocus());
-      }
-
-      fireEvent.change(timer, { target: { value: '1.5' } });
-      expect(timer).not.toHaveAttribute('aria-invalid');
-      expect(timer).not.toHaveAttribute('aria-describedby');
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    for (const raw of invalidDrafts) {
+      fireEvent.change(timer, { target: { value: raw } });
       await user.click(preview);
-      expect(await screen.findByText('1 min 30 s', { exact: true })).toBeInTheDocument();
-      expect(
-        screen.getByText('Rest the batter without losing this instruction.'),
-      ).toBeInTheDocument();
-      expect(screen.queryByText(/NaN s|-1 min/)).not.toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: 'Edit' }));
-      expect(screen.getByLabelText('Timer in minutes')).toHaveValue('1.5');
-      for (const raw of ['0', '']) {
-        fireEvent.change(screen.getByLabelText('Timer in minutes'), { target: { value: raw } });
-        await user.click(preview);
-        expect(preview).toHaveAttribute('aria-pressed', 'true');
-        if (raw === '0') {
-          expect(await screen.findByText('0 s', { exact: true })).toBeInTheDocument();
-        } else {
-          await screen.findByText('Rest the batter without losing this instruction.');
-          expect(screen.queryByText('0 s', { exact: true })).not.toBeInTheDocument();
-        }
-        await user.click(screen.getByRole('button', { name: 'Edit' }));
-        expect(screen.getByLabelText('Timer in minutes')).toHaveValue(raw);
+
+      expect(preview).toHaveAttribute('aria-pressed', 'false');
+      expect(edit).toHaveAttribute('aria-pressed', 'true');
+      expect(timer).toHaveValue(raw);
+      expect(timer).toHaveAttribute('aria-invalid', 'true');
+      const descriptionId = timer.getAttribute('aria-describedby');
+      expect(descriptionId).toBe(`${timer.id}-error`);
+      expect(document.getElementById(descriptionId!)).toHaveTextContent(/nonnegative/);
+      const summary = screen.getByRole('alert');
+      await waitFor(() => expect(summary).toHaveFocus());
+      const link = within(summary).getByRole('link', { name: 'Step 1 timer' });
+      expect(link).toHaveAttribute('href', `#${timer.id}`);
+      await user.click(link);
+      await waitFor(() => expect(timer).toHaveFocus());
+    }
+
+    fireEvent.change(timer, { target: { value: '1.5' } });
+    expect(timer).not.toHaveAttribute('aria-invalid');
+    expect(timer).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(preview);
+    expect(await screen.findByText('1 min 30 s', { exact: true })).toBeInTheDocument();
+    expect(
+      screen.getByText('Rest the batter without losing this instruction.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/NaN s|-1 min/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByLabelText('Timer in minutes')).toHaveValue('1.5');
+    for (const raw of ['0', '']) {
+      fireEvent.change(screen.getByLabelText('Timer in minutes'), { target: { value: raw } });
+      await user.click(preview);
+      expect(preview).toHaveAttribute('aria-pressed', 'true');
+      if (raw === '0') {
+        expect(await screen.findByText('0 s', { exact: true })).toBeInTheDocument();
+      } else {
+        await screen.findByText('Rest the batter without losing this instruction.');
+        expect(screen.queryByText('0 s', { exact: true })).not.toBeInTheDocument();
       }
-      expect(create).not.toHaveBeenCalled();
-      expect(update).not.toHaveBeenCalled();
-    },
-    15_000,
-  );
+      await user.click(screen.getByRole('button', { name: 'Edit' }));
+      expect(screen.getByLabelText('Timer in minutes')).toHaveValue(raw);
+    }
+    expect(create).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  }, 15_000);
 
   describe.each(['create', 'edit'] as const)('%s action', (mode) => {
     it.each(invalidDrafts)(
@@ -213,121 +209,113 @@ describe('RecipeEditor step timer boundary (#1229)', () => {
     );
   });
 
-  it(
-    'keeps quantity, title, group and servings precedence ahead of timer feedback',
-    async () => {
-      const user = userEvent.setup();
-      renderEditor();
-      const timer = await openTimer(user);
-      fireEvent.change(timer, { target: { value: '-1' } });
-      const quantity = screen.getByRole('textbox', { name: 'Quantity' });
-      fireEvent.change(quantity, { target: { value: 'nope' } });
-      const title = screen.getByLabelText(/^Title/);
-      fireEvent.change(title, { target: { value: '' } });
-      const save = screen.getAllByRole('button', { name: 'Save recipe' })[0]!;
-      await act(async () => {
-        await user.click(save);
-      });
-      await waitFor(() => expect(quantity).toHaveFocus());
-      expect(timer).not.toHaveAttribute('aria-invalid');
-      fireEvent.change(quantity, { target: { value: '1 1/2' } });
-      await act(async () => {
-        await user.click(save);
-      });
-      await waitFor(() => expect(title).toHaveAttribute('aria-invalid', 'true'));
-      expect(timer).not.toHaveAttribute('aria-invalid');
-      fireEvent.change(title, { target: { value: 'Timer draft' } });
-      await user.click(screen.getByRole('button', { name: /visibility settings/i }));
-      await user.selectOptions(await screen.findByLabelText('Who can see this?'), 'group');
-      await user.keyboard('{Escape}');
-      await act(async () => {
-        await user.click(save);
-      });
-      await waitFor(() =>
-        expect(toast.error).toHaveBeenLastCalledWith(en.recipeEditor.validation.groupToast),
-      );
-      expect(timer).not.toHaveAttribute('aria-invalid');
-      await user.click(screen.getByRole('button', { name: /visibility settings/i }));
-      await user.selectOptions(await screen.findByLabelText('Who can see this?'), 'private');
-      await user.keyboard('{Escape}');
-      const servings = screen.getByLabelText(en.recipeEditor.fields.servings);
-      fireEvent.change(servings, { target: { value: '1.5' } });
-      await act(async () => {
-        await user.click(save);
-      });
-      await waitFor(() => expect(servings).toHaveFocus());
-      expect(timer).not.toHaveAttribute('aria-invalid');
-      fireEvent.change(servings, { target: { value: '4' } });
-      await act(async () => {
-        await user.click(save);
-      });
-      await waitFor(() => expect(timer).toHaveAttribute('aria-invalid', 'true'));
-      expect(timer).toHaveValue('-1');
-      fireEvent.change(quantity, { target: { value: 'nope' } });
-      await act(async () => {
-        await user.click(save);
-      });
-      await waitFor(() => expect(quantity).toHaveFocus());
-      expect(create).not.toHaveBeenCalled();
-      expect(update).not.toHaveBeenCalled();
-    },
-    15_000,
-  );
+  it('keeps quantity, title, group and servings precedence ahead of timer feedback', async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    const timer = await openTimer(user);
+    fireEvent.change(timer, { target: { value: '-1' } });
+    const quantity = screen.getByRole('textbox', { name: 'Quantity' });
+    fireEvent.change(quantity, { target: { value: 'nope' } });
+    const title = screen.getByLabelText(/^Title/);
+    fireEvent.change(title, { target: { value: '' } });
+    const save = screen.getAllByRole('button', { name: 'Save recipe' })[0]!;
+    await act(async () => {
+      await user.click(save);
+    });
+    await waitFor(() => expect(quantity).toHaveFocus());
+    expect(timer).not.toHaveAttribute('aria-invalid');
+    fireEvent.change(quantity, { target: { value: '1 1/2' } });
+    await act(async () => {
+      await user.click(save);
+    });
+    await waitFor(() => expect(title).toHaveAttribute('aria-invalid', 'true'));
+    expect(timer).not.toHaveAttribute('aria-invalid');
+    fireEvent.change(title, { target: { value: 'Timer draft' } });
+    await user.click(screen.getByRole('button', { name: /visibility settings/i }));
+    await user.selectOptions(await screen.findByLabelText('Who can see this?'), 'group');
+    await user.keyboard('{Escape}');
+    await act(async () => {
+      await user.click(save);
+    });
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenLastCalledWith(en.recipeEditor.validation.groupToast),
+    );
+    expect(timer).not.toHaveAttribute('aria-invalid');
+    await user.click(screen.getByRole('button', { name: /visibility settings/i }));
+    await user.selectOptions(await screen.findByLabelText('Who can see this?'), 'private');
+    await user.keyboard('{Escape}');
+    const servings = screen.getByLabelText(en.recipeEditor.fields.servings);
+    fireEvent.change(servings, { target: { value: '1.5' } });
+    await act(async () => {
+      await user.click(save);
+    });
+    await waitFor(() => expect(servings).toHaveFocus());
+    expect(timer).not.toHaveAttribute('aria-invalid');
+    fireEvent.change(servings, { target: { value: '4' } });
+    await act(async () => {
+      await user.click(save);
+    });
+    await waitFor(() => expect(timer).toHaveAttribute('aria-invalid', 'true'));
+    expect(timer).toHaveValue('-1');
+    fireEvent.change(quantity, { target: { value: 'nope' } });
+    await act(async () => {
+      await user.click(save);
+    });
+    await waitFor(() => expect(quantity).toHaveFocus());
+    expect(create).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  }, 15_000);
 
-  it(
-    'keeps feedback on the offending row through addition, reordering and removal',
-    async () => {
-      const user = userEvent.setup();
-      renderEditor();
-      fireEvent.change(screen.getByLabelText('Instruction'), { target: { value: 'Stir gently.' } });
-      const firstTimer = await openTimer(user);
-      fireEvent.change(firstTimer, { target: { value: '1.5' } });
-      await user.click(stepSection().getByRole('button', { name: 'Add step' }));
-      fireEvent.change(screen.getAllByLabelText('Instruction')[1]!, {
-        target: { value: 'Bake until golden.' },
-      });
-      const invalidTimer = await openTimer(user);
-      fireEvent.change(invalidTimer, { target: { value: '1..2' } });
-      const originalId = invalidTimer.id;
-      await user.click(screen.getByRole('button', { name: 'Preview' }));
-      expect(screen.getByRole('link', { name: 'Step 2 timer' })).toHaveAttribute(
-        'href',
-        `#${originalId}`,
-      );
-      expect(firstTimer).not.toHaveAttribute('aria-invalid');
+  it('keeps feedback on the offending row through addition, reordering and removal', async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    fireEvent.change(screen.getByLabelText('Instruction'), { target: { value: 'Stir gently.' } });
+    const firstTimer = await openTimer(user);
+    fireEvent.change(firstTimer, { target: { value: '1.5' } });
+    await user.click(stepSection().getByRole('button', { name: 'Add step' }));
+    fireEvent.change(screen.getAllByLabelText('Instruction')[1]!, {
+      target: { value: 'Bake until golden.' },
+    });
+    const invalidTimer = await openTimer(user);
+    fireEvent.change(invalidTimer, { target: { value: '1..2' } });
+    const originalId = invalidTimer.id;
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(screen.getByRole('link', { name: 'Step 2 timer' })).toHaveAttribute(
+      'href',
+      `#${originalId}`,
+    );
+    expect(firstTimer).not.toHaveAttribute('aria-invalid');
 
-      await user.click(stepSection().getAllByRole('button', { name: 'Move step up' })[1]!);
-      expect(screen.getByRole('link', { name: 'Step 1 timer' })).toHaveAttribute(
-        'href',
-        `#${originalId}`,
-      );
-      expect(screen.getAllByLabelText('Instruction')[0]).toHaveValue('Bake until golden.');
-      expect(screen.getAllByLabelText('Instruction')[1]).toHaveValue('Stir gently.');
-      expect(invalidTimer).toHaveValue('1..2');
-      expect(invalidTimer).toHaveAttribute('aria-describedby', `${originalId}-error`);
+    await user.click(stepSection().getAllByRole('button', { name: 'Move step up' })[1]!);
+    expect(screen.getByRole('link', { name: 'Step 1 timer' })).toHaveAttribute(
+      'href',
+      `#${originalId}`,
+    );
+    expect(screen.getAllByLabelText('Instruction')[0]).toHaveValue('Bake until golden.');
+    expect(screen.getAllByLabelText('Instruction')[1]).toHaveValue('Stir gently.');
+    expect(invalidTimer).toHaveValue('1..2');
+    expect(invalidTimer).toHaveAttribute('aria-describedby', `${originalId}-error`);
 
-      await user.click(stepSection().getByRole('button', { name: 'Add step' }));
-      fireEvent.change(screen.getAllByLabelText('Instruction')[2]!, {
-        target: { value: 'Serve warm.' },
-      });
-      expect(screen.getByRole('link', { name: 'Step 1 timer' })).toHaveAttribute(
-        'href',
-        `#${originalId}`,
-      );
-      await user.click(stepSection().getAllByRole('button', { name: 'Remove step' })[1]!);
-      expect(screen.getByRole('link', { name: 'Step 1 timer' })).toHaveAttribute(
-        'href',
-        `#${originalId}`,
-      );
-      await user.click(stepSection().getAllByRole('button', { name: 'Remove step' })[0]!);
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      expect(document.getElementById(originalId)).not.toBeInTheDocument();
-      expect(screen.getByLabelText('Instruction')).toHaveValue('Serve warm.');
-      await user.click(screen.getByRole('button', { name: 'Preview' }));
-      expect(await screen.findByText('Serve warm.', { exact: true })).toBeInTheDocument();
-    },
-    15_000,
-  );
+    await user.click(stepSection().getByRole('button', { name: 'Add step' }));
+    fireEvent.change(screen.getAllByLabelText('Instruction')[2]!, {
+      target: { value: 'Serve warm.' },
+    });
+    expect(screen.getByRole('link', { name: 'Step 1 timer' })).toHaveAttribute(
+      'href',
+      `#${originalId}`,
+    );
+    await user.click(stepSection().getAllByRole('button', { name: 'Remove step' })[1]!);
+    expect(screen.getByRole('link', { name: 'Step 1 timer' })).toHaveAttribute(
+      'href',
+      `#${originalId}`,
+    );
+    await user.click(stepSection().getAllByRole('button', { name: 'Remove step' })[0]!);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(document.getElementById(originalId)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Instruction')).toHaveValue('Serve warm.');
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(await screen.findByText('Serve warm.', { exact: true })).toBeInTheDocument();
+  }, 15_000);
 
   it('does not silently discard an invalid timer on an instruction-less row', async () => {
     const user = userEvent.setup();
@@ -346,26 +334,29 @@ describe('RecipeEditor step timer boundary (#1229)', () => {
     ['es', es],
     ['de', de],
     ['ar', ar],
-  ] as const)('associates localized %s feedback with the actual timer', async (locale, messages) => {
-    const user = userEvent.setup();
-    const text = messages.recipeEditor;
-    render(
-      <IntlWrapper locale={locale} messages={messages}>
-        <ConfirmProvider>
-          <RecipeEditor mode="create" initialTitle="Timer draft" />
-        </ConfirmProvider>
-      </IntlWrapper>,
-    );
-    await user.click(stepSection().getByRole('button', { name: text.moreOptions }));
-    const timer = screen.getByLabelText<HTMLInputElement>(text.timerMinutes);
-    fireEvent.change(timer, { target: { value: '1..2' } });
-    await user.click(screen.getByRole('button', { name: text.preview }));
-    const link = screen.getByRole('link', {
-      name: text.timerForStep.replace('{position}', '1'),
-    });
-    expect(link).toHaveAttribute('href', `#${timer.id}`);
-    expect(timer).toHaveAccessibleDescription(
-      text.validation.stepTimer.replace('{maxMinutes}', '1440'),
-    );
-  });
+  ] as const)(
+    'associates localized %s feedback with the actual timer',
+    async (locale, messages) => {
+      const user = userEvent.setup();
+      const text = messages.recipeEditor;
+      render(
+        <IntlWrapper locale={locale} messages={messages}>
+          <ConfirmProvider>
+            <RecipeEditor mode="create" initialTitle="Timer draft" />
+          </ConfirmProvider>
+        </IntlWrapper>,
+      );
+      await user.click(stepSection().getByRole('button', { name: text.moreOptions }));
+      const timer = screen.getByLabelText<HTMLInputElement>(text.timerMinutes);
+      fireEvent.change(timer, { target: { value: '1..2' } });
+      await user.click(screen.getByRole('button', { name: text.preview }));
+      const link = screen.getByRole('link', {
+        name: text.timerForStep.replace('{position}', '1'),
+      });
+      expect(link).toHaveAttribute('href', `#${timer.id}`);
+      expect(timer).toHaveAccessibleDescription(
+        text.validation.stepTimer.replace('{maxMinutes}', '1440'),
+      );
+    },
+  );
 });
