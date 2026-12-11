@@ -284,12 +284,8 @@ describe('PrintView footer wrapping (#1174)', () => {
             <PrintView recipe={current} />
           </IntlWrapper>,
         );
-        expect(container.querySelector('.heirloom-print-document')?.textContent).toContain(
-          '400 g',
-        );
-        expect(container.querySelector('.heirloom-print-document')?.textContent).toContain(
-          '1 tsp',
-        );
+        expect(container.querySelector('.heirloom-print-document')?.textContent).toContain('400 g');
+        expect(container.querySelector('.heirloom-print-document')?.textContent).toContain('1 tsp');
         expect(warn).toHaveBeenCalledTimes(raw == null ? 0 : 1);
         expect(screen.getByRole('button', { name: 'Print / Save PDF' })).toBeEnabled();
       },

@@ -1,98 +1,9 @@
-import { execFileSync } from 'node:child_process';
-
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import type { UnitSystem } from '~/lib/cook-state';
 import { formatIngredientAmount, serializeRecipePlainText } from './export';
 import { selectedPrintRecipe } from './selection';
 import type { PrintRecipe, PrintRecipeIngredient } from './types';
-
-// TEMPORARY CI-only canonical projection producer, not regression or native proof.
-afterAll(() => {
-  if (process.env.GITHUB_ACTIONS !== 'true') return;
-
-  const limit = 1024 * 1024;
-  const script = String.raw`
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { format, resolveConfig, version } from 'prettier';
-
-const limit = 1024 * 1024;
-const [major, minor] = process.versions.node.split('.').map(Number);
-if (!Number.isInteger(major) || !Number.isInteger(minor) ||
-    major < 24 || (major === 24 && minor < 15)) {
-  throw new Error('#1215 projection producer requires Node >=24.15');
-}
-if (version !== '3.9.6') {
-  throw new Error('#1215 projection producer requires locked Prettier 3.9.6');
-}
-const checkout = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-if (!/^[0-9a-f]{40}$/.test(checkout)) {
-  throw new Error('#1215 projection producer could not identify the checkout');
-}
-const targets = ['src/components/print/print-view.test.tsx'];
-const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const records = [{
-  kind: 'report-begin', checkout, node: process.versions.node,
-  prettier: version, targets, targetCount: targets.length,
-}];
-for (const [ordinal, target] of targets.entries()) {
-  const filepath = resolve(target);
-  const original = readFileSync(filepath);
-  if (original.length === 0 || original.length > limit) {
-    throw new Error('#1215 projection producer exceeded its input byte bound: ' + target);
-  }
-  const source = original.toString('utf8');
-  if (!Buffer.from(source, 'utf8').equals(original)) {
-    throw new Error('#1215 projection producer requires lossless UTF8 input: ' + target);
-  }
-  const config = await resolveConfig(filepath);
-  if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    throw new Error('#1215 projection producer could not resolve repository config: ' + target);
-  }
-  const rendered = await format(source, { ...config, filepath });
-  if (typeof rendered !== 'string' || rendered.length === 0) {
-    throw new Error('#1215 projection producer received an invalid rendering: ' + target);
-  }
-  const canonical = Buffer.from(rendered, 'utf8');
-  if (canonical.length > limit) {
-    throw new Error('#1215 projection producer exceeded its output byte bound: ' + target);
-  }
-  const encoded = canonical.toString('base64');
-  const chunks = encoded.match(/.{1,4096}/g);
-  if (!chunks || chunks.join('') !== encoded) {
-    throw new Error('#1215 projection producer could not frame canonical bytes: ' + target);
-  }
-  const binding = {
-    checkout, target, ordinal,
-    originalBytes: original.length, originalSha256: digest(original),
-    canonicalBytes: canonical.length, canonicalSha256: digest(canonical),
-    chunkCount: chunks.length,
-  };
-  records.push(
-    { kind: 'begin', ...binding },
-    ...chunks.map((data, index) => ({ kind: 'chunk', target, ordinal, index, data })),
-    { kind: 'end', ...binding },
-  );
-}
-records.push({ kind: 'report-end', checkout, targets, targetCount: targets.length });
-const report = records.map((record) =>
-  'PRINT1215_PROJECTION ' + JSON.stringify(record)).join('\n') + '\n';
-if (Buffer.byteLength(report, 'utf8') > limit) {
-  throw new Error('#1215 projection producer exceeded its aggregate report bound');
-}
-process.stdout.write(report);
-`;
-  const report = execFileSync(process.execPath, ['--input-type=module', '--eval', script], {
-    maxBuffer: limit,
-  });
-  if (report.length === 0 || report.length > limit) {
-    throw new Error('#1215 projection subprocess returned an invalid report size');
-  }
-  process.stdout.write(report);
-}, 30_000);
 
 const ingredient = (
   item: string,
