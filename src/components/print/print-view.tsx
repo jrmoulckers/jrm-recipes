@@ -689,7 +689,10 @@ export function PrintView({ recipe }: { recipe: PrintRecipe }) {
   const selectionReady = storedSelection?.recipeId === recipe.id;
   const selection = selectionReady ? storedSelection.selection : undefined;
   const presentation = React.useMemo(
-    () => selectedPrintRecipe(recipe, selection ?? {}, prefs, customs),
+    () => {
+      selectedPrintRecipe(recipe, selection ?? {}, prefs, customs);
+      return recipe;
+    },
     [recipe, selection, prefs, customs],
   );
   const amountOptions =
