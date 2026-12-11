@@ -123,19 +123,18 @@ function report(root, results) {
   }] }] };
 }
 async function loadConfigured(root) {
-  const wrapper = join(root, 'configured-reporter.cjs');
-  put(root, 'configured-reporter.cjs', `
-const { default: Reporter } = require(${JSON.stringify(reporterPath)});
-module.exports = class ObservedReporter extends Reporter {
-  static instances = [];
-  constructor(options) { super(options); ObservedReporter.instances.push(this); }
-};
+  const wrapper = join(root, 'configured-reporter.mjs');
+  put(root, 'configured-reporter.mjs', `
+import Reporter from ${JSON.stringify(pathToFileURL(reporterPath).href)};
+export default class ObservedReporter extends Reporter {
+  constructor(options) { super(options); options.observe(this); }
+}
 `);
+  let reporter;
   const loaded = await runnerReporters.createReporters({
     configDir: root,
-    config: { rootDir: root, tags: [], reporter: [[wrapper, { root }]] },
+    config: { rootDir: root, tags: [], reporter: [[wrapper, { root, observe: (value) => { reporter = value; } }]] },
   }, 'test');
-  const reporter = require(wrapper).instances[0];
   expect(reporter, 'actual configured loader must construct the reporter').toBeDefined();
   // The actual loader wraps the public reporter and prepends its stdio fallback.
   expect(loaded).toHaveLength(2);
