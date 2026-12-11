@@ -1,3 +1,4 @@
+// Portable client decision; server Zod diagnostics stay canonical and parity-tested.
 export function isRecipeServings(value: unknown): value is number | undefined {
   return (
     value === undefined ||

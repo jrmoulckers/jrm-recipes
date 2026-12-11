@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { parseRecipeServingsDraft } from '~/lib/recipe-servings';
 import { fromZodError } from '~/server/action-result';
 import { recipeInput, recipeWriteInput } from './validation';
 
@@ -19,17 +20,23 @@ describe.each([
     { raw: '4.0', expected: 4 },
     { raw: '+4', expected: 4 },
     { raw: '04', expected: 4 },
+    { raw: '4e0', expected: 4 },
     { raw: '1e3', expected: 1000 },
     { raw: '0x10', expected: 16 },
   ])('preserves coercion of $raw to $expected', ({ raw, expected }) => {
     expect(schema.parse({ title: 'Pie', servings: raw }).servings).toBe(expected);
+    expect(parseRecipeServingsDraft(raw === undefined ? '' : String(raw))).toEqual({
+      success: true,
+      data: expected,
+    });
   });
 
-  it.each([0, -1, 1.5, 1001, '0', '-1', '1.5', '1001'])(
+  it.each([0, -1, 0.5, 1.5, 1000.5, 1001, '0', '-1', '0.5', '1.5', '1000.5', '1001'])(
     'rejects finite out-of-contract %j at the servings path',
     (servings) => {
       const result = schema.safeParse({ title: 'Pie', servings });
       expect(result.success).toBe(false);
+      expect(parseRecipeServingsDraft(String(servings))).toEqual({ success: false });
       if (!result.success) {
         expect(result.error.flatten().fieldErrors.servings).toBeDefined();
         const previous = z
@@ -43,10 +50,11 @@ describe.each([
     },
   );
 
-  it.each(['nope', 'NaN', 'Infinity', '1e309'])(
+  it.each(['nope', 'NaN', 'Infinity', '1e309', Number.NaN, Number.POSITIVE_INFINITY])(
     'leaves existing server nonfinite coercion unchanged for %j',
     (servings) => {
       expect(schema.parse({ title: 'Pie', servings }).servings).toBeUndefined();
+      expect(parseRecipeServingsDraft(String(servings))).toEqual({ success: false });
     },
   );
 });
