@@ -72,7 +72,10 @@ async function probe() {
       await context.get('http://127.0.0.1:1/sitemap.xml');
     } catch (error) {
       if (/\bECONNREFUSED\b/.test(error.message)) errorCode = 'ECONNREFUSED';
-      else throw new Error('Synthetic unverifiable request did not reach its expected failure', { cause: error });
+      else
+        throw new Error('Synthetic unverifiable request did not reach its expected failure', {
+          cause: error,
+        });
     } finally {
       await context.dispose();
     }
@@ -95,20 +98,26 @@ async function probe() {
   process.env.E2E_PORT = String(ready.port);
   if (['socket-cap', 'request-cap'].includes(mode)) {
     let unexpectedError = false;
-    await Promise.all(Array.from({ length: 257 }, () => {
-      if (mode === 'socket-cap') {
-        const connection = createConnection({ host: '127.0.0.1', port: ready.port });
-        ownedConnections.push(connection);
-        return once(connection, 'connect');
-      }
-      const outgoing = get(`http://127.0.0.1:${ready.port}/sitemap.xml`);
-      ownedConnections.push(outgoing);
-      outgoing.on('error', (error) => { unexpectedError ||= error.code !== 'ECONNRESET'; });
-      return new Promise((fulfill) => outgoing.once('socket', (socket) => {
-        if (socket.connecting) socket.once('connect', fulfill);
-        else fulfill();
-      }));
-    }));
+    await Promise.all(
+      Array.from({ length: 257 }, () => {
+        if (mode === 'socket-cap') {
+          const connection = createConnection({ host: '127.0.0.1', port: ready.port });
+          ownedConnections.push(connection);
+          return once(connection, 'connect');
+        }
+        const outgoing = get(`http://127.0.0.1:${ready.port}/sitemap.xml`);
+        ownedConnections.push(outgoing);
+        outgoing.on('error', (error) => {
+          unexpectedError ||= error.code !== 'ECONNRESET';
+        });
+        return new Promise((fulfill) =>
+          outgoing.once('socket', (socket) => {
+            if (socket.connecting) socket.once('connect', fulfill);
+            else fulfill();
+          }),
+        );
+      }),
+    );
     for (const connection of ownedConnections) connection.destroy();
     const report = once(child, 'message');
     child.send('finish');

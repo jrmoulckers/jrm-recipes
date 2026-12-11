@@ -174,7 +174,7 @@ jobs:
       package-manager: pnpm
       registry-url: https://npm.pkg.github.com
       registry-scope: '@jrmoulckers'
-      lint-command: pnpm lint && pnpm exec prettier --write scripts/sitemap-evidence.mjs scripts/sitemap-evidence-preload.mjs scripts/sitemap-evidence-probe.mjs scripts/sitemap-evidence.test.mjs scripts/workflow-policy.test.mjs && git diff --exit-code -- scripts/sitemap-evidence.mjs scripts/sitemap-evidence-preload.mjs scripts/sitemap-evidence-probe.mjs scripts/sitemap-evidence.test.mjs scripts/workflow-policy.test.mjs
+      lint-command: pnpm lint
       format-check-command: pnpm format:check
       semantic-pr-title: true
 

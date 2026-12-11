@@ -20,6 +20,7 @@ import {
   ownedDirectory,
   retain,
   runControls,
+  scenarios,
   validateEvent,
 } from './sitemap-evidence.mjs';
 
@@ -53,19 +54,23 @@ function temporary(run) {
   }
 }
 function execute(root, enabled, imported = preload, mode = 'normal') {
-  const result = spawnSync(process.execPath, ['--import', pathToFileURL(imported).href, probe, mode], {
-    cwd: process.cwd(),
-    env: {
-      ...process.env,
-      SITEMAP_EVIDENCE: enabled ? '1' : '0',
-      SITEMAP_EVIDENCE_ROOT: relative(process.cwd(), root),
-      SITEMAP_EVIDENCE_SCOPE: 'normal',
-      E2E_PORT: '0',
+  const result = spawnSync(
+    process.execPath,
+    ['--import', pathToFileURL(imported).href, probe, mode],
+    {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        SITEMAP_EVIDENCE: enabled ? '1' : '0',
+        SITEMAP_EVIDENCE_ROOT: relative(process.cwd(), root),
+        SITEMAP_EVIDENCE_SCOPE: 'normal',
+        E2E_PORT: '0',
+      },
+      encoding: 'utf8',
+      maxBuffer: limits.metadata,
+      timeout: 20_000,
     },
-    encoding: 'utf8',
-    maxBuffer: limits.metadata,
-    timeout: 20_000,
-  });
+  );
   expect(result.error, 'synthetic process must start').toBeUndefined();
   expect(result.signal, 'synthetic process must complete').toBeNull();
   expect(result.status, 'synthetic process must pass without exposing its output').toBe(0);
@@ -78,7 +83,10 @@ describe('bounded sitemap evidence', () => {
       const controls = runControls(root);
       expect(Object.values(controls).every((state) => state === 'passed')).toBe(true);
       for (const name of readdirSync(root)) {
-        expect(readFileSync(join(root, name)).includes('sitemap-canary-'), 'no canary in transient capture').toBe(false);
+        expect(
+          readFileSync(join(root, name)).includes('sitemap-canary-'),
+          'no canary in transient capture',
+        ).toBe(false);
       }
       const privacy = inspectCapture(root, 'privacy');
       expect(privacy.events.filter((event) => event.kind === 'request-created')).toHaveLength(1);
@@ -97,10 +105,12 @@ describe('bounded sitemap evidence', () => {
       const source = readFileSync(preload, 'utf8');
       const anchor = "channel('http.client.request.created',";
       expect(source.split(anchor)).toHaveLength(2);
-      const mutant = source.replace(
-        "'./sitemap-evidence.mjs'",
-        JSON.stringify(pathToFileURL(resolve('scripts/sitemap-evidence.mjs')).href),
-      ).replace(anchor, "channel('sitemap.control.removed-publication',");
+      const mutant = source
+        .replace(
+          "'./sitemap-evidence.mjs'",
+          JSON.stringify(pathToFileURL(resolve('scripts/sitemap-evidence.mjs')).href),
+        )
+        .replace(anchor, "channel('sitemap.control.removed-publication',");
       expect(mutant).not.toBe(source);
       const path = join(root, 'mutant.mjs');
       writeFileSync(path, mutant);
@@ -112,7 +122,9 @@ describe('bounded sitemap evidence', () => {
     });
     temporary((root) => {
       execute(root, true);
-      expect(inspectCapture(root, 'normal').events.some((event) => event.kind === 'request-created')).toBe(true);
+      expect(
+        inspectCapture(root, 'normal').events.some((event) => event.kind === 'request-created'),
+      ).toBe(true);
     });
   }, 60_000);
 
@@ -143,7 +155,8 @@ describe('bounded sitemap evidence', () => {
     temporary((root) => {
       const writer = createWriter(root, 'suite');
       writer.append('process-start', { node: [24, 22, 3] });
-      for (let index = 0; index < limits.records + 1; index++) writer.append('request-created', { requestId: index });
+      for (let index = 0; index < limits.records + 1; index++)
+        writer.append('request-created', { requestId: index });
       writer.close();
       const path = join(root, readdirSync(root)[0]);
       expect(statSync(path).size).toBeLessThanOrEqual(limits.bytes);
@@ -171,8 +184,14 @@ describe('bounded sitemap evidence', () => {
         const reason = mode === 'unsupported' ? 'unsupported' : 'truncated';
         expect(refusal(() => inspectCapture(root, 'normal'))).toBe(reason);
         const events = readdirSync(root).flatMap((name) =>
-          readFileSync(join(root, name), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line)));
-        expect(events.some((event) => event.kind === 'capture-fault' && event.fault === reason)).toBe(true);
+          readFileSync(join(root, name), 'utf8')
+            .trimEnd()
+            .split('\n')
+            .map((line) => JSON.parse(line)),
+        );
+        expect(
+          events.some((event) => event.kind === 'capture-fault' && event.fault === reason),
+        ).toBe(true);
         expect(events.length).toBeLessThan(limits.records);
       });
     }
@@ -198,5 +217,77 @@ describe('bounded sitemap evidence', () => {
       expect(readFileSync(join(destination, 'events.ndjson'))).toHaveLength(0);
     });
     expect(() => ownedDirectory('../outside')).toThrow();
+  });
+
+  it('publishes server metadata only for a unique bounded connection, not an ambiguous tuple', () => {
+    temporary((root) => {
+      const writer = createWriter(root, 'suite');
+      writer.append('process-start', { node: [24, 22, 3] });
+      writer.append('socket-open', {
+        socketId: 1,
+        side: 'client',
+        family: 'ipv4',
+        servicePort: 3000,
+        clientPort: 20000,
+      });
+      writer.append('request-created', { requestId: 1 });
+      writer.append('request-socket', {
+        requestId: 1,
+        socketId: 1,
+        sitemapOrdinal: 1,
+        reusedSocket: false,
+      });
+      for (const socketId of [2, 3]) {
+        writer.append('socket-open', {
+          socketId,
+          side: 'server',
+          family: 'ipv4',
+          servicePort: 3000,
+          clientPort: 20000,
+        });
+      }
+      writer.append('server-request', { requestId: 2, socketId: 2, sitemapOrdinal: 1 });
+      for (const socketId of [1, 2, 3]) {
+        writer.append('socket-close', { socketId, hadError: false });
+      }
+      writer.append('process-exit', { exitCode: 0 });
+      writer.close();
+      const ambiguous = inspectCapture(root, 'suite');
+      expect(ambiguous.population.correlatedServerSockets).toBe(0);
+      expect(ambiguous.events.some((event) => event.kind === 'server-request')).toBe(false);
+      const path = join(root, readdirSync(root)[0]);
+      const rows = readFileSync(path, 'utf8')
+        .trimEnd()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+        .filter((event) => event.socketId !== 3)
+        .map((event, index) => ({ ...event, sequence: index + 1 }));
+      writeFileSync(path, rows.map((event) => JSON.stringify(event)).join('\n') + '\n');
+      const unique = inspectCapture(root, 'suite');
+      expect(unique.population.correlatedServerSockets).toBe(1);
+      expect(unique.events.some((event) => event.kind === 'server-request')).toBe(true);
+    });
+  });
+
+  it('rejects a canary-bearing extra field through the actual retention entry point', () => {
+    temporary((root) => {
+      const writer = createWriter(root, 'suite');
+      writer.append('process-start', { node: [24, 22, 3] });
+      writer.close();
+      const path = join(root, readdirSync(root)[0]);
+      const event = JSON.parse(readFileSync(path, 'utf8'));
+      event.unexpected = 'sitemap-canary-publication';
+      writeFileSync(path, `${JSON.stringify(event)}\n`);
+      writeFileSync(
+        join(root, 'controls.json'),
+        JSON.stringify(Object.fromEntries(scenarios.map((name) => [name, 'passed']))),
+      );
+      const destination = join(root, 'published');
+      expect(retain(root, destination)).toBe(1);
+      const summary = readFileSync(join(destination, 'summary.json'), 'utf8');
+      expect(JSON.parse(summary).state).toBe('invalid');
+      expect(summary.includes('sitemap-canary-')).toBe(false);
+      expect(readFileSync(join(destination, 'events.ndjson'))).toHaveLength(0);
+    });
   });
 });

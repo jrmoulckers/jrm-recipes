@@ -70,8 +70,7 @@ const port = (value) => integer(value) && value > 0 && value <= 65535;
 const code = (value) =>
   ['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'other', 'unavailable'].includes(value);
 const signal = nullable((value) => ['SIGTERM', 'SIGKILL', 'SIGINT', 'other'].includes(value));
-const version = (value) =>
-  Array.isArray(value) && value.length === 3 && value.every(integer);
+const version = (value) => Array.isArray(value) && value.length === 3 && value.every(integer);
 const common = {
   schema: (value) => value === 1,
   scope: (value) => scopes.includes(value),
@@ -239,7 +238,10 @@ export function createWriter(directory, scope) {
       ...fields,
     });
     const buffer = Buffer.from(`${JSON.stringify(event)}\n`);
-    if (!terminal && (records >= limits.records - 1 || bytes + buffer.length > limits.bytes - 1024)) {
+    if (
+      !terminal &&
+      (records >= limits.records - 1 || bytes + buffer.length > limits.bytes - 1024)
+    ) {
       fail('truncated');
       return;
     }
@@ -296,17 +298,23 @@ export function inspectCapture(directory, scope) {
     if (!buffer.length || buffer.at(-1) !== 10) throw fault('invalid');
     let rows;
     try {
-      rows = buffer.toString('utf8').trimEnd().split('\n').map((line) => validateEvent(JSON.parse(line)));
+      rows = buffer
+        .toString('utf8')
+        .trimEnd()
+        .split('\n')
+        .map((line) => validateEvent(JSON.parse(line)));
     } catch {
       throw fault('invalid');
     }
     if (rows.length > limits.records) throw fault('truncated');
     if (
       rows[0].kind !== 'process-start' ||
-      rows.some((event, index) =>
-        event.sequence !== index + 1 ||
-        processKey(event) !== processKey(rows[0]) ||
-        event.scope !== rows[0].scope)
+      rows.some(
+        (event, index) =>
+          event.sequence !== index + 1 ||
+          processKey(event) !== processKey(rows[0]) ||
+          event.scope !== rows[0].scope,
+      )
     ) {
       throw fault('invalid');
     }
@@ -317,48 +325,72 @@ export function inspectCapture(directory, scope) {
   const opens = events.filter((event) => event.kind === 'socket-open');
   const clients = opens.filter((event) => event.side === 'client');
   const selectedSockets = new Set(clients.map(socketKey));
-  const selectedRequests = new Set(events
-    .filter((event) => event.kind === 'request-socket')
-    .map(requestKey));
+  const selectedRequests = new Set(
+    events.filter((event) => event.kind === 'request-socket').map(requestKey),
+  );
   const servers = new Set();
-  const endFor = (opened) => events.find((event) =>
-    (event.kind === 'socket-close' && socketKey(event) === socketKey(opened)) ||
-    (event.kind === 'process-exit' && event.pid === opened.pid) ||
-    (event.kind === 'child-exit' && event.childPid === opened.pid));
+  const endFor = (opened) =>
+    events.find(
+      (event) =>
+        (event.kind === 'socket-close' && socketKey(event) === socketKey(opened)) ||
+        (event.kind === 'process-exit' && event.pid === opened.pid) ||
+        (event.kind === 'child-exit' && event.childPid === opened.pid),
+    );
   for (const client of clients) {
     const clientEnd = endFor(client);
     const candidates = opens.filter((server) => {
-      if (server.side !== 'server' || server.family !== client.family ||
-          server.servicePort !== client.servicePort || server.clientPort !== client.clientPort) return false;
+      if (
+        server.side !== 'server' ||
+        server.family !== client.family ||
+        server.servicePort !== client.servicePort ||
+        server.clientPort !== client.clientPort
+      )
+        return false;
       const serverEnd = endFor(server);
-      return clientEnd && serverEnd &&
+      return (
+        clientEnd &&
+        serverEnd &&
         BigInt(server.monoNs) <= BigInt(clientEnd.monoNs) &&
-        BigInt(client.monoNs) <= BigInt(serverEnd.monoNs);
+        BigInt(client.monoNs) <= BigInt(serverEnd.monoNs)
+      );
     });
     if (candidates.length === 1) {
       const serverKey = socketKey(candidates[0]);
       selectedSockets.add(serverKey);
       servers.add(serverKey);
-      const assigned = events.filter((event) =>
-        event.kind === 'request-socket' && socketKey(event) === socketKey(client));
-      for (const arrived of events.filter((event) =>
-        event.kind === 'server-request' && socketKey(event) === serverKey)) {
+      const assigned = events.filter(
+        (event) => event.kind === 'request-socket' && socketKey(event) === socketKey(client),
+      );
+      for (const arrived of events.filter(
+        (event) => event.kind === 'server-request' && socketKey(event) === serverKey,
+      )) {
         const matching = assigned.filter((sent) => {
           if (sent.sitemapOrdinal !== arrived.sitemapOrdinal) return false;
-          const created = events.find((event) =>
-            event.kind === 'request-created' && requestKey(event) === requestKey(sent));
-          const closed = events.find((event) =>
-            event.kind === 'request-close' && requestKey(event) === requestKey(sent));
-          return created && BigInt(created.monoNs) <= BigInt(arrived.monoNs) &&
-            (!closed || BigInt(arrived.monoNs) <= BigInt(closed.monoNs));
+          const created = events.find(
+            (event) => event.kind === 'request-created' && requestKey(event) === requestKey(sent),
+          );
+          const closed = events.find(
+            (event) => event.kind === 'request-close' && requestKey(event) === requestKey(sent),
+          );
+          return (
+            created &&
+            BigInt(created.monoNs) <= BigInt(arrived.monoNs) &&
+            (!closed || BigInt(arrived.monoNs) <= BigInt(closed.monoNs))
+          );
         });
         if (matching.length === 1) selectedRequests.add(requestKey(arrived));
       }
     }
   }
-  const relevantProcesses = new Set(events.filter((event) =>
-    ('socketId' in event && selectedSockets.has(socketKey(event))) ||
-    ('requestId' in event && selectedRequests.has(requestKey(event)))).map((event) => event.pid));
+  const relevantProcesses = new Set(
+    events
+      .filter(
+        (event) =>
+          ('socketId' in event && selectedSockets.has(socketKey(event))) ||
+          ('requestId' in event && selectedRequests.has(requestKey(event))),
+      )
+      .map((event) => event.pid),
+  );
   for (const event of events) {
     if (event.kind === 'child-exit' && relevantProcesses.has(event.childPid)) {
       relevantProcesses.add(event.pid);
@@ -370,7 +402,9 @@ export function inspectCapture(directory, scope) {
     if (event.kind.startsWith('child-')) return relevantProcesses.has(event.childPid);
     return relevantProcesses.has(event.pid);
   });
-  const output = Buffer.from(selected.map((event) => JSON.stringify(event)).join('\n') + (selected.length ? '\n' : ''));
+  const output = Buffer.from(
+    selected.map((event) => JSON.stringify(event)).join('\n') + (selected.length ? '\n' : ''),
+  );
   if (output.length > limits.selected) throw fault('truncated');
   const capture = {
     events: selected,
@@ -397,23 +431,29 @@ export function inspectCapture(directory, scope) {
 }
 
 function runProbe(mode, enabled, root) {
-  const result = spawnSync(process.execPath, [
-    '--import', pathToFileURL(join(repository, 'scripts', 'sitemap-evidence-preload.mjs')).href,
-    join(repository, 'scripts', 'sitemap-evidence-probe.mjs'), mode,
-  ], {
-    cwd: repository,
-    env: {
-      ...process.env,
-      SITEMAP_EVIDENCE: enabled ? '1' : '0',
-      SITEMAP_EVIDENCE_ROOT: relative(repository, root),
-      SITEMAP_EVIDENCE_SCOPE: mode,
-      SITEMAP_CANARY: 'sitemap-canary-environment',
-      E2E_PORT: '0',
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--import',
+      pathToFileURL(join(repository, 'scripts', 'sitemap-evidence-preload.mjs')).href,
+      join(repository, 'scripts', 'sitemap-evidence-probe.mjs'),
+      mode,
+    ],
+    {
+      cwd: repository,
+      env: {
+        ...process.env,
+        SITEMAP_EVIDENCE: enabled ? '1' : '0',
+        SITEMAP_EVIDENCE_ROOT: relative(repository, root),
+        SITEMAP_EVIDENCE_SCOPE: mode,
+        SITEMAP_CANARY: 'sitemap-canary-environment',
+        E2E_PORT: '0',
+      },
+      encoding: 'utf8',
+      maxBuffer: limits.metadata,
+      timeout: 20_000,
     },
-    encoding: 'utf8',
-    maxBuffer: limits.metadata,
-    timeout: 20_000,
-  });
+  );
   if (result.error) throw fault('capture-failed');
   if (result.signal || result.status !== 0) throw fault('control-failed');
   let outcome;
@@ -423,12 +463,17 @@ function runProbe(mode, enabled, root) {
     throw fault('control-failed');
   }
   if (
-    Object.keys(outcome).sort().join(',') !== 'childExit,childSignal,errorCode,requests,statusCode' ||
-    !integer(outcome.requests) || !nullable(integer)(outcome.statusCode) ||
-    !nullable(integer)(outcome.childExit) || !signal(outcome.childSignal) ||
+    Object.keys(outcome).sort().join(',') !==
+      'childExit,childSignal,errorCode,requests,statusCode' ||
+    !integer(outcome.requests) ||
+    !nullable(integer)(outcome.statusCode) ||
+    !nullable(integer)(outcome.childExit) ||
+    !signal(outcome.childSignal) ||
     !(outcome.errorCode === null || code(outcome.errorCode)) ||
-    result.stdout.includes('sitemap-canary-') || result.stderr.includes('sitemap-canary-')
-  ) throw fault('control-failed');
+    result.stdout.includes('sitemap-canary-') ||
+    result.stderr.includes('sitemap-canary-')
+  )
+    throw fault('control-failed');
   return outcome;
 }
 
@@ -436,44 +481,62 @@ export function runControls(root) {
   const results = {};
   for (const mode of scenarios) {
     try {
-    const off = runProbe(mode, false, root);
-    const on = runProbe(mode, true, root);
-    if (JSON.stringify(off) !== JSON.stringify(on)) throw fault('control-failed');
-    if (mode === 'unverified') {
-      try {
-        inspectCapture(root, mode);
-      } catch (error) {
-        if (error.evidenceCode !== 'target-unverified') throw error;
-        results[mode] = 'passed';
-        continue;
+      const off = runProbe(mode, false, root);
+      const on = runProbe(mode, true, root);
+      if (JSON.stringify(off) !== JSON.stringify(on)) throw fault('control-failed');
+      if (mode === 'unverified') {
+        try {
+          inspectCapture(root, mode);
+        } catch (error) {
+          if (error.evidenceCode !== 'target-unverified') throw error;
+          results[mode] = 'passed';
+          continue;
+        }
+        throw fault('control-failed');
       }
-      throw fault('control-failed');
-    }
-    const capture = inspectCapture(root, mode);
-    if (capture.output.includes('sitemap-canary-')) throw fault('control-failed');
-    const has = (kind) => capture.events.some((event) => event.kind === kind);
-    if (!has('request-created') || !has('request-socket') || !has('socket-open')) {
-      throw fault('wiring-failed');
-    }
-    if (['normal', 'reuse', 'privacy', 'process', 'signal'].includes(mode) &&
-        (!has('request-start') || !has('request-finish') || !has('client-response') ||
-         !has('server-request') || !has('server-response') || !has('response-end') ||
-         on.statusCode !== 200 || on.requests !== (mode === 'reuse' ? 2 : mode === 'privacy' ? 3 : 1))) {
-      throw fault('unsupported');
-    }
-    if (mode === 'reuse' &&
-        !capture.events.some((event) => event.kind === 'request-socket' && event.reusedSocket === true)) {
-      throw fault('unsupported');
-    }
-    if (!has('listening')) throw fault('unsupported');
-    if (['reset', 'no-arrival', 'unhandled'].includes(mode) &&
-        (!has('request-error') || on.errorCode !== 'ECONNRESET')) throw fault('control-failed');
-    if (mode === 'reset' && !has('server-request')) throw fault('wiring-failed');
-    if (['no-arrival', 'unhandled'].includes(mode) &&
-        (has('server-request') || !capture.population.correlatedServerSockets)) throw fault('wiring-failed');
-    if (mode === 'unhandled' && (on.childExit !== 1 || !has('socket-error'))) throw fault('control-failed');
-    if (['process', 'signal'].includes(mode) && !has('child-exit')) throw fault('wiring-failed');
-    results[mode] = 'passed';
+      const capture = inspectCapture(root, mode);
+      if (capture.output.includes('sitemap-canary-')) throw fault('control-failed');
+      const has = (kind) => capture.events.some((event) => event.kind === kind);
+      if (!has('request-created') || !has('request-socket') || !has('socket-open')) {
+        throw fault('wiring-failed');
+      }
+      if (
+        ['normal', 'reuse', 'privacy', 'process', 'signal'].includes(mode) &&
+        (!has('request-start') ||
+          !has('request-finish') ||
+          !has('client-response') ||
+          !has('server-request') ||
+          !has('server-response') ||
+          !has('response-end') ||
+          on.statusCode !== 200 ||
+          on.requests !== (mode === 'reuse' ? 2 : mode === 'privacy' ? 3 : 1))
+      ) {
+        throw fault('unsupported');
+      }
+      if (
+        mode === 'reuse' &&
+        !capture.events.some(
+          (event) => event.kind === 'request-socket' && event.reusedSocket === true,
+        )
+      ) {
+        throw fault('unsupported');
+      }
+      if (!has('listening')) throw fault('unsupported');
+      if (
+        ['reset', 'no-arrival', 'unhandled'].includes(mode) &&
+        (!has('request-error') || on.errorCode !== 'ECONNRESET')
+      )
+        throw fault('control-failed');
+      if (mode === 'reset' && !has('server-request')) throw fault('wiring-failed');
+      if (
+        ['no-arrival', 'unhandled'].includes(mode) &&
+        (has('server-request') || !capture.population.correlatedServerSockets)
+      )
+        throw fault('wiring-failed');
+      if (mode === 'unhandled' && (on.childExit !== 1 || !has('socket-error')))
+        throw fault('control-failed');
+      if (['process', 'signal'].includes(mode) && !has('child-exit')) throw fault('wiring-failed');
+      results[mode] = 'passed';
     } catch (error) {
       error.evidenceScenario = mode;
       throw error;
@@ -483,7 +546,10 @@ export function runControls(root) {
   return results;
 }
 
-export function retain(root, destination = join(repository, 'playwright-report', 'sitemap-evidence')) {
+export function retain(
+  root,
+  destination = join(repository, 'playwright-report', 'sitemap-evidence'),
+) {
   const summary = {
     schema: 1,
     state: 'missing',
@@ -511,15 +577,24 @@ export function retain(root, destination = join(repository, 'playwright-report',
       throw fault('invalid');
     }
     if (!controls || typeof controls !== 'object') throw fault('invalid');
-    if (Object.keys(controls).length !== scenarios.length ||
-        !scenarios.every((name) => controls[name] === 'passed')) throw fault('control-failed');
+    if (
+      Object.keys(controls).length !== scenarios.length ||
+      !scenarios.every((name) => controls[name] === 'passed')
+    )
+      throw fault('control-failed');
     summary.controls = controls;
     const capture = inspectCapture(root, 'suite');
     summary.population = capture.population;
     output = capture.output;
-    if (!capture.events.some((event) => event.kind === 'client-response' && event.statusCode === 200) ||
-        !capture.events.some((event) => event.kind === 'server-response' && event.statusCode === 200) ||
-        !capture.events.some((event) => event.kind === 'request-socket' && event.workerIndex !== null)) {
+    if (
+      !capture.events.some(
+        (event) => event.kind === 'client-response' && event.statusCode === 200,
+      ) ||
+      !capture.events.some(
+        (event) => event.kind === 'server-response' && event.statusCode === 200,
+      ) ||
+      !capture.events.some((event) => event.kind === 'request-socket' && event.workerIndex !== null)
+    ) {
       throw fault('wiring-failed');
     }
     summary.runtime = { node: process.versions.node.split('.').map(Number) };
@@ -548,7 +623,9 @@ export function retain(root, destination = join(repository, 'playwright-report',
   if (metadata.length > limits.metadata) throw fault('truncated');
   writeFileSync(join(destination, 'events.ndjson'), output, { flag: 'wx' });
   writeFileSync(join(destination, 'summary.json'), metadata, { flag: 'wx' });
-  console.log(`Sitemap evidence: ${summary.state}; events=${summary.population?.selectedEvents ?? 0}; bytes=${output.length}.`);
+  console.log(
+    `Sitemap evidence: ${summary.state}; events=${summary.population?.selectedEvents ?? 0}; bytes=${output.length}.`,
+  );
   return exitCode;
 }
 
@@ -572,7 +649,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.exitCode = main(process.argv[2]);
   } catch (error) {
     const scenario = scenarios.includes(error.evidenceScenario) ? error.evidenceScenario : 'suite';
-    console.error(`Sitemap evidence: ${faults.includes(error.evidenceCode) ? error.evidenceCode : 'capture-failed'}; scenario=${scenario}.`);
+    console.error(
+      `Sitemap evidence: ${faults.includes(error.evidenceCode) ? error.evidenceCode : 'capture-failed'}; scenario=${scenario}.`,
+    );
     process.exitCode = 1;
   }
 }

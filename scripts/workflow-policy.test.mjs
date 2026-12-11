@@ -70,9 +70,15 @@ describe('workflow integrity policy', () => {
     expect(execution).toContain('NODE_OPTIONS: --import=./scripts/sitemap-evidence-preload.mjs');
     expect(execution).toContain('run: pnpm test:e2e:bug');
     expect(ci.match(/NODE_OPTIONS:/g)).toHaveLength(1);
-    expect(job.body).toMatch(/- name: Retain bounded sitemap evidence\s+if: always\(\)\s+run: node scripts\/sitemap-evidence.mjs retain/);
-    expect(job.body.indexOf('Retain bounded sitemap evidence')).toBeGreaterThan(job.body.indexOf('Retain Playwright discovery'));
-    expect(job.body.indexOf('Upload Playwright report')).toBeGreaterThan(job.body.indexOf('Retain bounded sitemap evidence'));
+    expect(job.body).toMatch(
+      /- name: Retain bounded sitemap evidence\s+if: always\(\)\s+run: node scripts\/sitemap-evidence.mjs retain/,
+    );
+    expect(job.body.indexOf('Retain bounded sitemap evidence')).toBeGreaterThan(
+      job.body.indexOf('Retain Playwright discovery'),
+    );
+    expect(job.body.indexOf('Upload Playwright report')).toBeGreaterThan(
+      job.body.indexOf('Retain bounded sitemap evidence'),
+    );
     const upload = job.body.slice(job.body.indexOf('- name: Upload Playwright report'));
     expect(upload).toContain('path: playwright-report');
     expect(upload).not.toContain('ci-artifact');

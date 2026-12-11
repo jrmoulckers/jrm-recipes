@@ -1,6 +1,13 @@
 import { subscribe } from 'node:diagnostics_channel';
 import { errorMonitor } from 'node:events';
-import { clock, createWriter, errorCode, fault, limits, ownedDirectory } from './sitemap-evidence.mjs';
+import {
+  clock,
+  createWriter,
+  errorCode,
+  fault,
+  limits,
+  ownedDirectory,
+} from './sitemap-evidence.mjs';
 
 function install() {
   const writer = createWriter(
@@ -14,7 +21,11 @@ function install() {
     return configured === 0 && scope !== 'suite' ? boundPort : configured;
   };
   const configured = Number(process.env.E2E_PORT ?? 3000);
-  if (!Number.isInteger(configured) || configured < (scope === 'suite' ? 1 : 0) || configured > 65535) {
+  if (
+    !Number.isInteger(configured) ||
+    configured < (scope === 'suite' ? 1 : 0) ||
+    configured > 65535
+  ) {
     writer.fail('invalid');
     return;
   }
@@ -26,25 +37,38 @@ function install() {
   let activeSockets = 0;
   let activeChildren = 0;
   const emit = (kind, fields, observed) => writer.append(kind, fields, false, observed);
-  const guard = (callback) => (...args) => {
-    if (writer.failed) return;
-    try {
-      callback(...args);
-    } catch (error) {
-      writer.fail(error.evidenceCode ?? 'capture-failed');
-    }
-  };
-  const channel = (name, callback) => subscribe(name, guard((message) => {
-    const required = name === 'child_process' ? ['process'] :
-      name.includes('listen') ? ['server'] :
-      name === 'net.server.socket' ? ['socket'] :
-      name === 'http.server.request.start' ? ['request', 'socket'] :
-      name.includes('response') ? ['request', 'response'] : ['request'];
-    if (!message || required.some((key) => !message[key] || typeof message[key] !== 'object')) {
-      throw fault('unsupported');
-    }
-    callback(message);
-  }));
+  const guard =
+    (callback) =>
+    (...args) => {
+      if (writer.failed) return;
+      try {
+        callback(...args);
+      } catch (error) {
+        writer.fail(error.evidenceCode ?? 'capture-failed');
+      }
+    };
+  const channel = (name, callback) =>
+    subscribe(
+      name,
+      guard((message) => {
+        const required =
+          name === 'child_process'
+            ? ['process']
+            : name.includes('listen')
+              ? ['server']
+              : name === 'net.server.socket'
+                ? ['socket']
+                : name === 'http.server.request.start'
+                  ? ['request', 'socket']
+                  : name.includes('response')
+                    ? ['request', 'response']
+                    : ['request'];
+        if (!message || required.some((key) => !message[key] || typeof message[key] !== 'object')) {
+          throw fault('unsupported');
+        }
+        callback(message);
+      }),
+    );
   const addressFamily = (address) => {
     if (address === '127.0.0.1' || address === '::ffff:127.0.0.1') return 'ipv4';
     if (address === '::1') return 'ipv6';
@@ -54,8 +78,13 @@ function install() {
     const existing = sockets.get(socket);
     if (existing) return existing;
     const family = addressFamily(socket.remoteAddress);
-    if (!family || (side === 'client' ? socket.remotePort : socket.localPort) !== servicePort() ||
-        !Number.isInteger(socket.localPort) || !Number.isInteger(socket.remotePort)) return null;
+    if (
+      !family ||
+      (side === 'client' ? socket.remotePort : socket.localPort) !== servicePort() ||
+      !Number.isInteger(socket.localPort) ||
+      !Number.isInteger(socket.remotePort)
+    )
+      return null;
     if (activeSockets >= limits.sockets) throw fault('truncated');
     activeSockets++;
     const state = { socketId: ++nextSocket, ordinal: 0 };
@@ -67,13 +96,23 @@ function install() {
       servicePort: servicePort(),
       clientPort: side === 'client' ? socket.localPort : socket.remotePort,
     });
-    socket.once('end', guard(() => emit('socket-end', { socketId: state.socketId })));
-    socket.once('close', guard((hadError) => {
-      activeSockets--;
-      emit('socket-close', { socketId: state.socketId, hadError });
-    }));
-    socket.on(errorMonitor, guard((error) =>
-      emit('socket-error', { socketId: state.socketId, errorCode: errorCode(error) })));
+    socket.once(
+      'end',
+      guard(() => emit('socket-end', { socketId: state.socketId })),
+    );
+    socket.once(
+      'close',
+      guard((hadError) => {
+        activeSockets--;
+        emit('socket-close', { socketId: state.socketId, hadError });
+      }),
+    );
+    socket.on(
+      errorMonitor,
+      guard((error) =>
+        emit('socket-error', { socketId: state.socketId, errorCode: errorCode(error) }),
+      ),
+    );
     return state;
   }
   writer.append('process-start', { node: process.versions.node.split('.').map(Number) });
@@ -97,9 +136,13 @@ function install() {
     if (['method', 'path', 'protocol', 'host'].some((key) => typeof request[key] !== 'string')) {
       throw fault('unsupported');
     }
-    if (request.method !== 'GET' || request.path !== '/sitemap.xml' ||
-        request.protocol !== 'http:' ||
-        !['localhost', '127.0.0.1', '::1', '[::1]'].includes(request.host)) return;
+    if (
+      request.method !== 'GET' ||
+      request.path !== '/sitemap.xml' ||
+      request.protocol !== 'http:' ||
+      !['localhost', '127.0.0.1', '::1', '[::1]'].includes(request.host)
+    )
+      return;
     if (activeRequests >= limits.requests) throw fault('truncated');
     activeRequests++;
     const state = { requestId: ++nextRequest, eligibility: 'pending', pending: [] };
@@ -113,35 +156,44 @@ function install() {
     };
     state.record = record;
     record('request-created');
-    request.once('socket', guard((socket) => {
-      const assigned = guard(() => {
-        const tracked = trackSocket(socket, 'client');
-        if (!tracked) {
-          state.eligibility = 'no';
+    request.once(
+      'socket',
+      guard((socket) => {
+        const assigned = guard(() => {
+          const tracked = trackSocket(socket, 'client');
+          if (!tracked) {
+            state.eligibility = 'no';
+            state.pending = [];
+            return;
+          }
+          state.eligibility = 'yes';
+          for (const [kind, fields, observed] of state.pending) {
+            emit(kind, { requestId: state.requestId, ...fields }, observed);
+          }
           state.pending = [];
-          return;
-        }
-        state.eligibility = 'yes';
-        for (const [kind, fields, observed] of state.pending) {
-          emit(kind, { requestId: state.requestId, ...fields }, observed);
-        }
-        state.pending = [];
-        emit('request-socket', {
-          requestId: state.requestId,
-          socketId: tracked.socketId,
-          sitemapOrdinal: ++tracked.ordinal,
-          reusedSocket: typeof request.reusedSocket === 'boolean' ? request.reusedSocket : null,
+          emit('request-socket', {
+            requestId: state.requestId,
+            socketId: tracked.socketId,
+            sitemapOrdinal: ++tracked.ordinal,
+            reusedSocket: typeof request.reusedSocket === 'boolean' ? request.reusedSocket : null,
+          });
         });
-      });
-      if (socket.connecting) socket.once('connect', assigned);
-      else assigned();
-    }));
-    request.once('finish', guard(() => record('request-finish')));
-    request.once('close', guard(() => {
-      activeRequests--;
-      record('request-close');
-      if (state.eligibility === 'pending') writer.fail('target-unverified');
-    }));
+        if (socket.connecting) socket.once('connect', assigned);
+        else assigned();
+      }),
+    );
+    request.once(
+      'finish',
+      guard(() => record('request-finish')),
+    );
+    request.once(
+      'close',
+      guard(() => {
+        activeRequests--;
+        record('request-close');
+        if (state.eligibility === 'pending') writer.fail('target-unverified');
+      }),
+    );
   });
   channel('http.client.request.start', ({ request }) => {
     const state = requests.get(request);
@@ -155,10 +207,18 @@ function install() {
     const state = requests.get(request);
     if (state?.eligibility !== 'yes') return;
     emit('client-response', { requestId: state.requestId, statusCode: response.statusCode });
-    response.once('end', guard(() =>
-      emit('response-end', { requestId: state.requestId, complete: response.complete })));
-    response.once('close', guard(() =>
-      emit('response-close', { requestId: state.requestId, complete: response.complete })));
+    response.once(
+      'end',
+      guard(() =>
+        emit('response-end', { requestId: state.requestId, complete: response.complete }),
+      ),
+    );
+    response.once(
+      'close',
+      guard(() =>
+        emit('response-close', { requestId: state.requestId, complete: response.complete }),
+      ),
+    );
   });
   channel('http.server.request.start', ({ request, socket }) => {
     if (request.method !== 'GET' || request.url !== '/sitemap.xml') return;
@@ -174,20 +234,37 @@ function install() {
   });
   channel('http.server.response.finish', ({ request, response }) => {
     const state = requests.get(request);
-    if (state) emit('server-response', { requestId: state.requestId, statusCode: response.statusCode });
+    if (state)
+      emit('server-response', { requestId: state.requestId, statusCode: response.statusCode });
   });
   channel('child_process', ({ process: child }) => {
     if (activeChildren >= limits.children) throw fault('truncated');
     activeChildren++;
-    child.once('spawn', guard(() => emit('child-start', { childPid: child.pid })));
-    child.once('exit', guard((exitCode, signal) =>
-      emit('child-exit', {
-        childPid: child.pid,
-        exitCode,
-        signal: signal === null || ['SIGINT', 'SIGTERM', 'SIGKILL'].includes(signal) ? signal : 'other',
-      })));
-    child.once('close', guard(() => { activeChildren--; }));
-    child.on(errorMonitor, guard(() => writer.fail('capture-failed')));
+    child.once(
+      'spawn',
+      guard(() => emit('child-start', { childPid: child.pid })),
+    );
+    child.once(
+      'exit',
+      guard((exitCode, signal) =>
+        emit('child-exit', {
+          childPid: child.pid,
+          exitCode,
+          signal:
+            signal === null || ['SIGINT', 'SIGTERM', 'SIGKILL'].includes(signal) ? signal : 'other',
+        }),
+      ),
+    );
+    child.once(
+      'close',
+      guard(() => {
+        activeChildren--;
+      }),
+    );
+    child.on(
+      errorMonitor,
+      guard(() => writer.fail('capture-failed')),
+    );
   });
 }
 
