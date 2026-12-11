@@ -824,7 +824,6 @@ async function reslug(
 
 export async function createRecipe(input: RecipeInput, author: User) {
   recordCreatePhase('write_entered');
-  recordCreatePhase('write_returned');
   const recipe = await withSlugConflictRetry(() =>
     db.transaction(async (tx) => {
       const canonicalInput = withCanonicalSourceImageIds(input, false);
@@ -866,6 +865,7 @@ export async function createRecipe(input: RecipeInput, author: User) {
       return recipe;
     }),
   );
+  recordCreatePhase('write_returned');
   recordCreatePhase('nutrition_entered');
   await refreshRecipeNutritionCache(recipe.id);
   recordCreatePhase('nutrition_returned');

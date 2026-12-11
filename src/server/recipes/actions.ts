@@ -20,7 +20,7 @@ import { importRecipeFromUrl, type ImportResult } from './import';
 import { parseRecipeText } from './import-text';
 import { recipeWriteInput, type RecipeInput } from './validation';
 import { recipeTag } from './cache-tags';
-import { recordCreatePhase } from './create-ci-diagnostics';
+import { observeCreateRecipe, recordCreatePhase } from './create-ci-diagnostics';
 import { diffRecipeSnapshots, type RecipeDiff } from '~/lib/recipe-diff';
 import { recipeToInput } from './timeline';
 import { getRecipeForViewer } from './loaders';
@@ -125,7 +125,7 @@ const runCreateRecipe = authedAction({
 });
 
 export async function createRecipeAction(input: RecipeInput): Promise<ActionResult> {
-  return runCreateRecipe(input);
+  return observeCreateRecipe(input, () => runCreateRecipe(input));
 }
 
 const runUpdateRecipe = authedAction({

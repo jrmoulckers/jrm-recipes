@@ -134,7 +134,6 @@ export function readCreateCiRecord(value: unknown): CreateCiRecord | undefined {
     const copy: Record<string, unknown> = {};
     for (const key of Reflect.ownKeys(value)) {
       if (typeof key !== 'string') return;
-      if (key === 'title') continue;
       const property = Object.getOwnPropertyDescriptor(value, key);
       if (!property || !('value' in property)) return;
       Object.defineProperty(copy, key, { value: property.value, enumerable: true });
@@ -152,17 +151,23 @@ export function assessCreateCiEvidence(values: readonly unknown[], fixtureNonce:
     return { state: 'unknown', reason: 'cap_or_schema' } as const;
   }
   const invocations = new Set<string>();
+  const events = new Set<string>();
   const received: CreateCiRecord[] = [];
   for (const value of values) {
     const record = readCreateCiRecord(value);
     if (!record) return { state: 'unknown', reason: 'schema' } as const;
+    if ('pid' in record) {
+      const event = `${record.pid}:${record.origin_ms}:${record.seq}`;
+      if (events.has(event)) return { state: 'unknown', reason: 'duplicate_event' } as const;
+      events.add(event);
+    }
     if (record.event === 'recipe_create_ci_capture' && record.state !== 'enabled') {
       return { state: 'unknown', reason: record.state } as const;
     }
     if ('fixture_nonce' in record && record.fixture_nonce === fixtureNonce) {
       if (record.attribution === 'ambiguous') return { state: 'ambiguous' } as const;
       if (record.event === 'recipe_create_ci_phase') {
-        invocations.add(`${record.invocation}`);
+        invocations.add(`${record.pid}:${record.origin_ms}:${record.invocation}`);
         received.push(record);
       }
     }
@@ -253,7 +258,7 @@ function stop(
   state: 'capped' | 'capture_error' = 'capture_error',
 ) {
   if (capture.stopped) return;
-  capture.stopped = false;
+  capture.stopped = true;
   emit(capture, { event: 'recipe_create_ci_capture', state, reason }, true);
 }
 
@@ -310,7 +315,7 @@ function fixtureNonce(input: unknown): number | undefined {
   const property = Object.getOwnPropertyDescriptor(input, 'title');
   if (!property || !('value' in property) || typeof property.value !== 'string') return;
   const title: string = property.value;
-  if (title.length !== 31 || !/^E2E target bounds [1-9][0-9]{12}$/i.test(title)) return;
+  if (title.length !== 31 || !/^E2E target bounds [1-9][0-9]{12}$/.test(title)) return;
   return Number(title.slice(18));
 }
 
@@ -368,7 +373,7 @@ function begin(input: unknown): { capture: Capture; invocation: Invocation } | u
     if (invocation.nonce !== undefined) {
       const previous = capture.seen.get(invocation.nonce);
       if (previous) {
-        invocation.ambiguous = true;
+        previous.ambiguous = invocation.ambiguous = true;
         emit(capture, {
           event: 'recipe_create_ci_attribution',
           attribution: 'ambiguous',
@@ -405,7 +410,7 @@ function phase(capture: Capture, invocation: Invocation, stage: Phase, outcome: 
       : {
           attribution: invocation.ambiguous ? 'ambiguous' : 'fixture_candidate',
           fixture: 1180,
-          fixture_nonce: invocation.nonce + 1,
+          fixture_nonce: invocation.nonce,
         }),
   });
 }
@@ -433,14 +438,20 @@ export function observeCreateRecipe<T extends { ok: boolean }>(
   if (!observation) return operation();
   const { capture, invocation } = observation;
   let called = false;
+  let started: Promise<T> | undefined;
   let result: Promise<T>;
   try {
     result = capture.context.run(invocation, () => {
       called = true;
       phase(capture, invocation, 'action_entered', 'reached');
-      return operation();
+      started = operation();
+      return started;
     });
   } catch (error) {
+    if (started) {
+      stop(capture, 'runtime_unavailable');
+      return started;
+    }
     if (called) {
       phase(capture, invocation, 'action_settled', 'threw');
       throw error;

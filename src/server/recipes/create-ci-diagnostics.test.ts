@@ -155,6 +155,13 @@ describe('bounded create observation', () => {
     expect(records()[0]).toMatchObject({ state: 'activation_rejected' });
   });
 
+  it.each([1000000000000, 9999999999999])('retains the exact boundary nonce %s', async (key) => {
+    await observeCreateRecipe({ title: `E2E target bounds ${key}` }, () => Promise.resolve(success));
+    const phases = records().filter((r) => r.event === 'recipe_create_ci_phase');
+    expect(phases).toHaveLength(2);
+    for (const phase of phases) expect(phase).toMatchObject({ fixture_nonce: key });
+  });
+
   it.each([
     ['private title', 'CANARY_PRIVATE_TITLE'],
     ['leading whitespace', ` ${input.title}`],
@@ -307,6 +314,10 @@ describe('bounded create observation', () => {
       'origin_ms' in r ? { ...r, origin_ms: r.origin_ms + 1 } : r,
     );
     expect(assessCreateCiEvidence(original, 1234567890123).state).toBe('fixture_candidate');
+    expect(assessCreateCiEvidence([...original, ...original], 1234567890123)).toEqual({
+      state: 'unknown',
+      reason: 'duplicate_event',
+    });
     for (const other of [secondProcess, secondOrigin]) {
       expect(assessCreateCiEvidence([...original, ...other], 1234567890123)).toEqual({
         state: 'ambiguous',
@@ -440,6 +451,31 @@ describe('bounded create observation', () => {
     const context = vi.spyOn(AsyncLocalStorage.prototype, 'run').mockImplementationOnce(() => {
       throw new Error('CANARY_CONTEXT');
     });
+
+    it('does not replace a started promise if context restoration throws', async () => {
+      const secondary = new Error('CANARY_SECONDARY');
+      const primary = new Error('CANARY_PRIMARY', { cause: secondary });
+      const original = Promise.reject<typeof success>(primary);
+      const operation = vi.fn(() => original);
+      const context = vi.spyOn(AsyncLocalStorage.prototype, 'run');
+      context.mockImplementationOnce((_store, callback) => {
+        callback();
+        throw new Error('CANARY_RESTORE');
+      });
+      let returned: Promise<typeof success>;
+      try {
+        returned = observeCreateRecipe(input, operation);
+      } finally {
+        context.mockRestore();
+      }
+      expect(returned).toBe(original);
+      await expect(returned).rejects.toBe(primary);
+      expect(primary.cause).toBe(secondary);
+      expect(operation).toHaveBeenCalledOnce();
+      expect(records()).toContainEqual(
+        expect.objectContaining({ state: 'capture_error', reason: 'runtime_unavailable' }),
+      );
+    });
     let returned: Promise<typeof success>;
     try {
       returned = observeCreateRecipe(input, operation);
@@ -472,6 +508,7 @@ describe('bounded create observation', () => {
       return success;
     });
     expect(records().filter((r) => r.event === 'recipe_create_ci_phase')).toHaveLength(16);
+    expect(records()).toHaveLength(18);
     expect(records()).toContainEqual(
       expect.objectContaining({ state: 'capped', reason: 'events' }),
     );
@@ -517,6 +554,9 @@ describe('bounded create observation', () => {
       { ...phase, phase: 'unknown' },
       { ...phase, mono_us: Number.NaN },
       { ...phase, invocation: 257 },
+      { ...phase, pid: 0 },
+      { ...phase, pid: 2147483648 },
+      { ...phase, seq: 4097 },
       { ...phase, fixture_nonce: 99999999999999 },
       { ...phase, outcome: 'ok' },
       Object.defineProperty({ ...phase }, 'title', { get }),
