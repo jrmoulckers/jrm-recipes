@@ -174,7 +174,11 @@ test('primary only', async () => {
         expect(row.status).toBe('failed');
         const diagnostic = row.errors[0].message;
         expect(diagnostic).toContain(primary);
-        expect(diagnostic.startsWith(`Error: ${primary}`)).toBe(true);
+        expect(
+          diagnostic.startsWith(
+            `AggregateError: Error: ${primary}\n\nSecondary cleanup failure: Error: Silent speech mock disappeared before cleanup`,
+          ),
+        ).toBe(true);
         expect(diagnostic).toContain('Secondary cleanup failure:');
         expect(diagnostic).toContain('Silent speech mock disappeared before cleanup');
         expect(diagnostic.indexOf(primary)).toBeLessThan(

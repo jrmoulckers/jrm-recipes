@@ -84,9 +84,14 @@ export async function withSilentSpeech(page: Page, body: () => Promise<void>) {
     await installSilentSpeech(page);
     await body();
   } catch (primary) {
+    let cleanupFailure: { error: unknown } | undefined;
     try {
       await restoreSpeech(page);
     } catch (secondary) {
+      cleanupFailure = { error: secondary };
+    }
+    if (cleanupFailure) {
+      const secondary = cleanupFailure.error;
       throw new AggregateError(
         [primary, secondary],
         `${String(primary)}\n\nSecondary cleanup failure: ${String(secondary)}`,
