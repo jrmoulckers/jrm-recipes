@@ -11,6 +11,8 @@
  *
  * Checkpoints perturb scheduling. They do not prove a reset's cause or repair it.
  * Exact pool-idle age, kernel reset origin and missing process exits remain unknown.
+ * If both storage and stderr become unavailable, fault delivery itself is unknown;
+ * no observation here establishes absence of capture failures or server arrivals.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -198,12 +200,24 @@ export function clock() {
   return { monoNs: process.hrtime.bigint().toString(), wallMs: Date.now() };
 }
 
+export function notifyCaptureFailure() {
+  try {
+    writeSync(2, 'SITEMAP_EVIDENCE_CAPTURE_FAILED\n');
+    return 'notified';
+  } catch {
+    // A failed diagnostic sink must not throw into the HTTP/error path.
+    return 'notification-unavailable';
+  }
+}
+
 export function createWriter(directory, scope) {
   if (!scopes.includes(scope)) throw fault('invalid');
   let fd;
+  let reservedSlot;
   for (let slot = 0; slot < limits.slots; slot++) {
     try {
       fd = openSync(join(directory, `slot-${slot}.ndjson`), 'wx', 0o600);
+      reservedSlot = slot;
       break;
     } catch (error) {
       if (error.code !== 'EEXIST') throw fault('capture-failed');
@@ -261,7 +275,15 @@ export function createWriter(directory, scope) {
     try {
       append('capture-fault', { fault: reason }, true);
     } catch {
-      process.stderr.write('SITEMAP_EVIDENCE_CAPTURE_FAILED\n');
+      try {
+        writeFileSync(
+          join(directory, `fault-${reservedSlot}.json`),
+          JSON.stringify({ schema: 1, scope, fault: 'capture-failed' }),
+          { flag: 'wx', mode: 0o600 },
+        );
+      } catch {
+        notifyCaptureFailure();
+      }
     }
   }
   return {
@@ -284,14 +306,39 @@ export function inspectCapture(directory, scope) {
   if (!scopes.includes(scope)) throw fault('invalid');
   const names = readdirSync(directory);
   if (names.includes('overflow')) throw fault('truncated');
-  if (names.some((name) => !/^(slot-\d+\.ndjson|controls\.json)$/.test(name))) {
+  if (names.some((name) => !/^(slot-\d+\.ndjson|fault-\d+\.json|controls\.json)$/.test(name))) {
     throw fault('invalid');
   }
   const slots = names.filter((name) => /^slot-\d+\.ndjson$/.test(name));
   if (!slots.length) throw fault('missing');
   if (slots.length > limits.slots) throw fault('truncated');
   const all = [];
+  const identities = new Set();
   let bytes = 0;
+  const markers = names.filter((name) => /^fault-\d+\.json$/.test(name));
+  if (markers.length > limits.slots) throw fault('truncated');
+  const metadataBytes = names
+    .filter((name) => name === 'controls.json' || /^fault-\d+\.json$/.test(name))
+    .reduce((total, name) => total + lstatSync(join(directory, name)).size, 0);
+  if (metadataBytes > limits.metadata) throw fault('truncated');
+  for (const name of markers) {
+    let marker;
+    try {
+      marker = JSON.parse(readOwned(join(directory, name), 512).toString('utf8'));
+    } catch {
+      throw fault('invalid');
+    }
+    if (
+      !marker ||
+      Object.keys(marker).sort().join(',') !== 'fault,schema,scope' ||
+      marker.schema !== 1 ||
+      !scopes.includes(marker.scope) ||
+      marker.fault !== 'capture-failed'
+    ) {
+      throw fault('invalid');
+    }
+    if (marker.scope === scope) throw fault('capture-failed');
+  }
   for (const name of slots) {
     const buffer = readOwned(join(directory, name), limits.bytes);
     bytes += buffer.length;
@@ -309,6 +356,7 @@ export function inspectCapture(directory, scope) {
     if (rows.length > limits.records) throw fault('truncated');
     if (
       rows[0].kind !== 'process-start' ||
+      identities.has(processKey(rows[0])) ||
       rows.some(
         (event, index) =>
           event.sequence !== index + 1 ||
@@ -318,6 +366,7 @@ export function inspectCapture(directory, scope) {
     ) {
       throw fault('invalid');
     }
+    identities.add(processKey(rows[0]));
     all.push(...rows);
   }
   const events = all.filter((event) => event.scope === scope);
@@ -412,13 +461,15 @@ export function inspectCapture(directory, scope) {
     population: {
       slots: slots.length,
       transientBytes: bytes,
+      metadataBytes,
       transientEvents: all.length,
       scopedEvents: events.length,
       selectedBytes: output.length,
       selectedEvents: selected.length,
       clientSockets: clients.length,
       correlatedServerSockets: servers.size,
-      requests: selectedRequests.size,
+      requestObjects: selectedRequests.size,
+      clientRequests: selected.filter((event) => event.kind === 'request-socket').length,
       serverArrivals: selected.filter((event) => event.kind === 'server-request').length,
     },
   };
@@ -478,7 +529,15 @@ function runProbe(mode, enabled, root) {
 }
 
 export function runControls(root) {
-  const results = {};
+  const results = Object.fromEntries(scenarios.map((name) => [name, 'not-run']));
+  let controlFault = null;
+  const persist = (flag = 'w') =>
+    writeFileSync(
+      join(root, 'controls.json'),
+      JSON.stringify({ schema: 1, results, fault: controlFault }),
+      { flag, mode: 0o600 },
+    );
+  persist('wx');
   for (const mode of scenarios) {
     try {
       const off = runProbe(mode, false, root);
@@ -490,6 +549,7 @@ export function runControls(root) {
         } catch (error) {
           if (error.evidenceCode !== 'target-unverified') throw error;
           results[mode] = 'passed';
+          persist();
           continue;
         }
         throw fault('control-failed');
@@ -537,12 +597,15 @@ export function runControls(root) {
         throw fault('control-failed');
       if (['process', 'signal'].includes(mode) && !has('child-exit')) throw fault('wiring-failed');
       results[mode] = 'passed';
+      persist();
     } catch (error) {
+      results[mode] = 'failed';
+      controlFault = error instanceof EvidenceFault ? error.evidenceCode : 'capture-failed';
+      persist();
       error.evidenceScenario = mode;
       throw error;
     }
   }
-  writeFileSync(join(root, 'controls.json'), JSON.stringify(results), { flag: 'wx', mode: 0o600 });
   return results;
 }
 
@@ -555,12 +618,17 @@ export function retain(
     state: 'missing',
     audience: 'existing-public-repository-actions-readers',
     retention: 'existing-uploader-unchanged',
+    runtime: { node: process.versions.node.split('.').map(Number), playwright: null },
     limits,
     unknowns: ['exact-idle-age', 'kernel-reset-origin', 'unobserved-process-termination'],
   };
   let output = Buffer.alloc(0);
   let exitCode = 1;
   try {
+    const installed = createRequire(import.meta.url)('@playwright/test/package.json').version;
+    if (typeof installed !== 'string') throw fault('unsupported');
+    summary.runtime.playwright = installed.split('.').map(Number);
+    if (!version(summary.runtime.playwright)) throw fault('unsupported');
     const slots = readdirSync(root).filter((name) => /^slot-\d+\.ndjson$/.test(name));
     summary.population = {
       slots: slots.length,
@@ -576,13 +644,24 @@ export function retain(
     } catch {
       throw fault('invalid');
     }
-    if (!controls || typeof controls !== 'object') throw fault('invalid');
     if (
-      Object.keys(controls).length !== scenarios.length ||
-      !scenarios.every((name) => controls[name] === 'passed')
-    )
+      !controls ||
+      Object.keys(controls).sort().join(',') !== 'fault,results,schema' ||
+      controls.schema !== 1 ||
+      !controls.results ||
+      Object.keys(controls.results).length !== scenarios.length ||
+      !scenarios.every((name) =>
+        ['passed', 'failed', 'not-run'].includes(controls.results[name]),
+      ) ||
+      !(controls.fault === null || faults.includes(controls.fault))
+    ) {
+      throw fault('invalid');
+    }
+    summary.controls = controls.results;
+    if (controls.fault !== null) throw fault(controls.fault);
+    if (!scenarios.every((name) => controls.results[name] === 'passed')) {
       throw fault('control-failed');
-    summary.controls = controls;
+    }
     const capture = inspectCapture(root, 'suite');
     summary.population = capture.population;
     output = capture.output;
@@ -597,11 +676,6 @@ export function retain(
     ) {
       throw fault('wiring-failed');
     }
-    summary.runtime = { node: process.versions.node.split('.').map(Number) };
-    const installed = createRequire(import.meta.url)('@playwright/test/package.json').version;
-    if (typeof installed !== 'string') throw fault('unsupported');
-    summary.runtime.playwright = installed.split('.').map(Number);
-    if (!version(summary.runtime.playwright)) throw fault('unsupported');
     summary.support = {
       requiredPublications: 'observed-in-controls-and-suite',
       exactIdleAge: 'unavailable',

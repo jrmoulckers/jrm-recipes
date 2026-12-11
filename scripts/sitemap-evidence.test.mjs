@@ -26,14 +26,14 @@ import {
 
 const preload = resolve('scripts/sitemap-evidence-preload.mjs');
 const probe = resolve('scripts/sitemap-evidence-probe.mjs');
-function refusal(run) {
+function refusal(run, context = 'evidence') {
   try {
     run();
   } catch (error) {
     if (typeof error.evidenceCode !== 'string') throw error;
     return error.evidenceCode;
   }
-  throw new Error('Expected a named evidence refusal');
+  throw new Error(`Expected a named evidence refusal: ${context}`);
 }
 
 function temporary(run) {
@@ -182,7 +182,7 @@ describe('bounded sitemap evidence', () => {
       temporary((root) => {
         execute(root, true, preload, mode);
         const reason = mode === 'unsupported' ? 'unsupported' : 'truncated';
-        expect(refusal(() => inspectCapture(root, 'normal'))).toBe(reason);
+        expect(refusal(() => inspectCapture(root, 'normal'), mode)).toBe(reason);
         const events = readdirSync(root).flatMap((name) =>
           readFileSync(join(root, name), 'utf8')
             .trimEnd()
@@ -280,7 +280,11 @@ describe('bounded sitemap evidence', () => {
       writeFileSync(path, `${JSON.stringify(event)}\n`);
       writeFileSync(
         join(root, 'controls.json'),
-        JSON.stringify(Object.fromEntries(scenarios.map((name) => [name, 'passed']))),
+        JSON.stringify({
+          schema: 1,
+          results: Object.fromEntries(scenarios.map((name) => [name, 'passed'])),
+          fault: null,
+        }),
       );
       const destination = join(root, 'published');
       expect(retain(root, destination)).toBe(1);
@@ -288,6 +292,28 @@ describe('bounded sitemap evidence', () => {
       expect(JSON.parse(summary).state).toBe('invalid');
       expect(summary.includes('sitemap-canary-')).toBe(false);
       expect(readFileSync(join(destination, 'events.ndjson'))).toHaveLength(0);
+    });
+  });
+
+  it('cannot certify a valid prefix after its event sink fails, or join reused process identities', () => {
+    temporary((root) => {
+      expect(execute(root, false, preload, 'closed-stderr').statusCode).toBe(204);
+    });
+    temporary((root) => {
+      const writer = createWriter(root, 'suite');
+      writer.append('process-start', { node: [24, 22, 3] });
+      writer.close();
+      expect(() => writer.append('process-exit', { exitCode: 0 })).toThrow();
+      writer.fail('capture-failed');
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('capture-failed');
+    });
+    temporary((root) => {
+      for (let index = 0; index < 2; index++) {
+        const writer = createWriter(root, 'suite');
+        writer.append('process-start', { node: [24, 22, 3] });
+        writer.close();
+      }
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('invalid');
     });
   });
 });

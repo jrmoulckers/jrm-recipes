@@ -1,10 +1,12 @@
 import { fork } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { channel } from 'node:diagnostics_channel';
+import { closeSync } from 'node:fs';
 import { createServer, get } from 'node:http';
 import { createConnection, createServer as createTcpServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { request } from '@playwright/test';
+import { notifyCaptureFailure } from './sitemap-evidence.mjs';
 
 const [mode, role] = process.argv.slice(2);
 const canary = 'sitemap-canary-';
@@ -16,6 +18,10 @@ async function serve() {
   const raw = ['no-arrival', 'unhandled', 'socket-cap', 'request-cap'].includes(mode);
   const server = raw
     ? createTcpServer((socket) => {
+        ownedConnections.push(socket);
+        if (ownedConnections.length === 257 && ['socket-cap', 'request-cap'].includes(mode)) {
+          process.send({ accepted: 257 });
+        }
         if (mode === 'unhandled') {
           socket.once('data', () => {
             if (socket.listenerCount('error') !== 0) {
@@ -46,15 +52,28 @@ async function serve() {
         return;
       }
       server.close(() => {
-        process.disconnect();
+        if (process.connected) process.disconnect();
         process.exitCode = mode === 'process' ? 7 : 0;
       });
+      // Raw cap fixtures do not consume input; FIN alone cannot drain paused sockets.
+      for (const connection of ownedConnections) connection.destroy();
       if (!raw) server.closeAllConnections();
     });
+  });
+  process.once('disconnect', () => {
+    for (const connection of ownedConnections) connection.destroy();
+    if (server.listening) server.close();
   });
 }
 
 async function probe() {
+  if (mode === 'closed-stderr') {
+    closeSync(2);
+    if (notifyCaptureFailure() !== 'notification-unavailable') {
+      throw new Error('Synthetic closed notification sink was not detected');
+    }
+    return { statusCode: 204, errorCode: null, requests: 0, childExit: null, childSignal: null };
+  }
   if (mode === 'child-cap') {
     for (let index = 0; index < 65; index++) {
       channel('child_process').publish({ process: new EventEmitter() });
@@ -98,6 +117,7 @@ async function probe() {
   process.env.E2E_PORT = String(ready.port);
   if (['socket-cap', 'request-cap'].includes(mode)) {
     let unexpectedError = false;
+    const accepted = once(child, 'message');
     await Promise.all(
       Array.from({ length: 257 }, () => {
         if (mode === 'socket-cap') {
@@ -118,6 +138,10 @@ async function probe() {
         );
       }),
     );
+    const [acknowledgement] = await accepted;
+    if (acknowledgement.accepted !== 257) {
+      throw new Error('Synthetic capacity population was not accepted');
+    }
     for (const connection of ownedConnections) connection.destroy();
     const report = once(child, 'message');
     child.send('finish');

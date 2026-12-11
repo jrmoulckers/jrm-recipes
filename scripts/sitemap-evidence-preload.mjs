@@ -6,6 +6,7 @@ import {
   errorCode,
   fault,
   limits,
+  notifyCaptureFailure,
   ownedDirectory,
 } from './sitemap-evidence.mjs';
 
@@ -272,6 +273,6 @@ if (process.env.SITEMAP_EVIDENCE === '1') {
   try {
     install();
   } catch {
-    process.stderr.write('SITEMAP_EVIDENCE_CAPTURE_FAILED\n');
+    notifyCaptureFailure();
   }
 }
