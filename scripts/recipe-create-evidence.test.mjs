@@ -253,7 +253,9 @@ describe('recipe-create closed transport', () => {
       Buffer.from(`\u001b[2m[WebServer] \u001b[22m${record.slice(0, 40)}`),
       Buffer.from(`[WebServer] ${record.slice(40)}`),
       Buffer.from('[WebServer] ordinary PRIVATE_CANARY\n[WebServer] {"message":"PRIVATE_CANARY"}\n' +
-        String.raw`[WebServer] {"message":"PRIVATE_\u0043ANARY"}` + '\n'),
+        String.raw`[WebServer] {"message":"PRIVATE_\u0043ANARY"}` + '\n' +
+        '[WebServer] {"payload":{"event":"recipe_create_ci_capture","coverage":"prefix_only"},"event":"ordinary","coverage":"ordinary"}\n' +
+        '[WebServer] {"message":"escaped quote: \\"; braces: {}; PRIVATE_CANARY"}\n'),
     ];
     const before = [];
     const after = [];
@@ -321,6 +323,45 @@ describe('recipe-create closed transport', () => {
     expect(reporter.capture.faults.has('schema')).toBe(true);
     const retained = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
     expect(retained.state).toBe('unknown');
+  });
+
+  it.each(['plain', 'encoded', 'encoded-middle'])('refuses %s duplicate event/coverage overwrites beside a valid selected peer', async (mode) => {
+    const fault = { ...enabled, seq: 3, state: 'capped', reason: 'events' };
+    let prefix = JSON.stringify(fault);
+    if (mode !== 'plain') {
+      prefix = prefix.replace('"event"', String.raw`"\u0065vent"`)
+        .replace('"coverage"', String.raw`"\u0063overage"`)
+        .replace('"recipe_create_ci_capture"', String.raw`"recipe_\u0063reate_ci_capture"`)
+        .replace('"prefix_only"', String.raw`"prefix_\u006fnly"`);
+    }
+    if (mode === 'encoded-middle') {
+      prefix = String.raw`{"ev\u0065nt":"or\u0064inary","cover\u0061ge":"or\u0064inary",` + prefix.slice(1);
+    }
+    expect(decode(JSON.parse(prefix))).toEqual(fault);
+    const overrides = mode === 'plain' ? ',"event":"ordinary","coverage":"ordinary"}\n' :
+      String.raw`,"ev\u0065nt":"or\u0064inary","cover\u0061ge":"or\u0064inary"}` + '\n';
+    const raw = prefix.slice(0, -1) + overrides;
+    expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(limits.line);
+    expect(Buffer.byteLength(`[WebServer] ${raw}`, 'utf8')).toBeLessThanOrEqual(limits.candidate);
+    const collapsed = JSON.parse(raw);
+    expect(collapsed.event).toBe('ordinary');
+    expect(collapsed.coverage).toBe('ordinary');
+    expect(decode(collapsed)).toBeUndefined();
+    if (mode !== 'plain') {
+      expect(raw).not.toContain('recipe_create_ci_');
+      expect(raw).not.toContain('prefix_only');
+    }
+    const { root, reporter } = await ready(T, [enabled, phase()], (adapter) => {
+      adapter.onStdErr(`[WebServer] ${raw}`);
+    });
+    expect(reporter.capture.records).toBe(2);
+    expect(reporter.capture.faults.has('late')).toBe(false);
+    expectRefusal(execute(script, ['retain', root]), 'capture_failed');
+    expect(reporter.capture.faults.has('schema')).toBe(true);
+    const output = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
+    expect(output.state).toBe('unknown');
+    expect(readFileSync(join(runDirectory(root), 'events.ndjson'), 'utf8'))
+      .toBe(Buffer.concat([line(enabled), line(phase())]).toString('utf8'));
   });
 
   it('persists a latched event/control sink outage after recovery instead of certifying the surviving peer', async () => {

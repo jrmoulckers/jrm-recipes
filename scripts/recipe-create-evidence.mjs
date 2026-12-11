@@ -118,12 +118,80 @@ const sameRecord = (a, b) => !!a && !!b &&
 const faultList = (value) => Array.isArray(value) && value.length <= faults.length &&
   value.every((code) => faults.includes(code)) && new Set(value).size === value.length;
 
-function diagnosticCandidate(value) {
-  const record = dataObject(value);
-  return !!record && (
-    typeof record.event === 'string' && record.event.startsWith('recipe_create_ci_') ||
-    record.coverage === 'prefix_only'
-  );
+function diagnosticEnvelope(text) {
+  if (Buffer.byteLength(text, 'utf8') > limits.candidate) fail('truncated');
+  let offset = 0;
+  let candidate = false;
+  let duplicate = false;
+  const seenKeys = new Set();
+  const whitespace = () => {
+    while (offset < text.length && /[ \t\r\n]/.test(text[offset])) offset++;
+  };
+  const quoted = () => {
+    const start = offset;
+    if (text[offset++] !== '"') fail('schema');
+    while (offset < text.length) {
+      const character = text[offset++];
+      if (character === '\\') {
+        if (offset === text.length) fail('schema');
+        offset++;
+      } else if (character === '"') return text.slice(start, offset);
+      else if (character.charCodeAt(0) < 32) fail('schema');
+    }
+    fail('schema');
+  };
+  const valueToken = () => {
+    const start = offset;
+    const stack = [];
+    while (offset < text.length) {
+      const character = text[offset];
+      if (character === '"') {
+        quoted();
+        continue;
+      }
+      if (character === '{' || character === '[') stack.push(character);
+      else if (character === '}' || character === ']') {
+        if (!stack.length) {
+          if (character !== '}') fail('schema');
+          break;
+        }
+        const opening = stack.pop();
+        if (character !== (opening === '{' ? '}' : ']')) fail('schema');
+      } else if (character === ',' && !stack.length) break;
+      offset++;
+    }
+    if (stack.length || start === offset) fail('schema');
+    return text.slice(start, offset);
+  };
+  whitespace();
+  if (text[offset++] !== '{') fail('schema');
+  whitespace();
+  if (text[offset] !== '}') {
+    for (;;) {
+      const key = JSON.parse(quoted());
+      if (seenKeys.has(key)) duplicate = true;
+      seenKeys.add(key);
+      whitespace();
+      if (text[offset++] !== ':') fail('schema');
+      whitespace();
+      const token = valueToken();
+      // Observe every top-level occurrence BEFORE JSON.parse collapses duplicates.
+      // Nested objects and strings containing marker text are not discriminators.
+      if (key === 'event' || key === 'coverage') {
+        const value = JSON.parse(token);
+        if (key === 'event' && typeof value === 'string' && value.startsWith('recipe_create_ci_') ||
+          key === 'coverage' && value === 'prefix_only') candidate = true;
+      }
+      whitespace();
+      if (text[offset] === '}') break;
+      if (text[offset++] !== ',') fail('schema');
+      whitespace();
+    }
+  }
+  if (text[offset++] !== '}') fail('schema');
+  whitespace();
+  if (offset !== text.length) fail('schema');
+  return { candidate, duplicate, value: JSON.parse(text) };
 }
 
 export function selectedProject(config) {
@@ -474,16 +542,16 @@ export class Capture {
       this.pending = '';
       this.pendingPhysical = 0;
       if (!candidate.trimStart().startsWith('{')) continue;
-      let value;
+      let envelope;
       try {
-        value = JSON.parse(candidate);
+        envelope = diagnosticEnvelope(candidate);
       } catch {
         this.fault('schema');
         continue;
       }
-      if (!diagnosticCandidate(value)) continue;
-      const record = decode(value);
-      if (!record || !line(record).equals(Buffer.from(candidate, 'utf8')) ||
+      if (!envelope.candidate) continue;
+      const record = decode(envelope.value);
+      if (envelope.duplicate || !record || !line(record).equals(Buffer.from(candidate, 'utf8')) ||
         Buffer.byteLength(candidate, 'utf8') > limits.line) {
         this.fault('schema');
         continue;
