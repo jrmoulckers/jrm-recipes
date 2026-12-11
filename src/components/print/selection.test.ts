@@ -1,6 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -10,76 +8,109 @@ import { selectedPrintRecipe } from './selection';
 import type { PrintRecipe, PrintRecipeIngredient } from './types';
 
 // TEMPORARY CI-only canonical projection producer, not regression or native proof.
-afterAll(async () => {
+afterAll(() => {
   if (process.env.GITHUB_ACTIONS !== 'true') return;
 
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  if (
-    major === undefined ||
-    minor === undefined ||
-    major < 24 ||
-    (major === 24 && minor < 15)
-  ) {
-    throw new Error('#1215 projection producer requires Node >=24.15');
+  const limit = 1024 * 1024;
+  const script = String.raw`
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { format, resolveConfig, version } from 'prettier';
+import { analyzeRoutes } from './scripts/lib/i18n-route-scope.mjs';
+import { renderManifest } from './scripts/i18n-route-scope.mjs';
+
+const limit = 1024 * 1024;
+const [major, minor] = process.versions.node.split('.').map(Number);
+if (!Number.isInteger(major) || !Number.isInteger(minor) ||
+    major < 24 || (major === 24 && minor < 15)) {
+  throw new Error('#1215 projection producer requires Node >=24.15');
+}
+if (version !== '3.9.6') {
+  throw new Error('#1215 projection producer requires locked Prettier 3.9.6');
+}
+const checkout = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+if (!/^[0-9a-f]{40}$/.test(checkout)) {
+  throw new Error('#1215 projection producer could not identify the checkout');
+}
+const targets = [
+  'src/i18n/route-namespaces.ts',
+  'src/components/print/print-view.tsx',
+  'src/components/print/selection.test.ts',
+  'tests/e2e/bug-1215.spec.ts',
+];
+const analysis = analyzeRoutes();
+const strings = (value) => Array.isArray(value) &&
+  value.every((entry) => typeof entry === 'string');
+if (!Array.isArray(analysis.dynamic) || analysis.dynamic.length !== 0 ||
+    !strings(analysis.shell) || !Array.isArray(analysis.routes) ||
+    analysis.routes.length === 0 || typeof analysis.wantsAll !== 'boolean' ||
+    !analysis.routes.every((entry) => Array.isArray(entry) && entry.length === 2 &&
+      typeof entry[0] === 'string' && strings(entry[1]))) {
+  throw new Error('#1215 projection producer received unresolved or invalid route analysis');
+}
+const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const records = [{
+  kind: 'report-begin', checkout, node: process.versions.node,
+  prettier: version, targets, targetCount: targets.length,
+}];
+for (const [ordinal, target] of targets.entries()) {
+  const filepath = resolve(target);
+  const original = readFileSync(filepath);
+  if (original.length === 0 || original.length > limit) {
+    throw new Error('#1215 projection producer exceeded its input byte bound: ' + target);
   }
-  const { analyzeRoutes } = await import('../../../scripts/lib/i18n-route-scope.mjs');
-  const { renderManifest } = await import('../../../scripts/i18n-route-scope.mjs');
-  const { version } = await import('prettier');
-  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error('#1215 projection producer received an invalid Prettier version');
+  const source = original.toString('utf8');
+  if (!Buffer.from(source, 'utf8').equals(original)) {
+    throw new Error('#1215 projection producer requires lossless UTF8 input: ' + target);
   }
-  const checkout = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  if (!/^[0-9a-f]{40}$/.test(checkout)) {
-    throw new Error('#1215 projection producer could not identify the checkout');
+  const config = await resolveConfig(filepath);
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('#1215 projection producer could not resolve repository config: ' + target);
   }
-  const target = 'src/i18n/route-namespaces.ts';
-  const original = readFileSync(new URL('../../i18n/route-namespaces.ts', import.meta.url));
-  const analysis = analyzeRoutes();
-  if (
-    !Array.isArray(analysis.dynamic) ||
-    analysis.dynamic.length !== 0 ||
-    !Array.isArray(analysis.shell) ||
-    !Array.isArray(analysis.routes) ||
-    analysis.routes.length === 0
-  ) {
-    throw new Error('#1215 projection producer received unresolved or invalid route analysis');
-  }
-  const rendered = await renderManifest(analysis);
+  const rendered = ordinal === 0
+    ? await renderManifest(analysis)
+    : await format(source, { ...config, filepath });
   if (typeof rendered !== 'string' || rendered.length === 0) {
-    throw new Error('#1215 projection producer received an empty or invalid rendering');
+    throw new Error('#1215 projection producer received an invalid rendering: ' + target);
   }
   const canonical = Buffer.from(rendered, 'utf8');
-  const limit = 1024 * 1024;
-  if (original.length === 0 || original.length > limit || canonical.length > limit) {
-    throw new Error('#1215 projection producer exceeded its one-target byte bound');
+  if (canonical.length > limit) {
+    throw new Error('#1215 projection producer exceeded its output byte bound: ' + target);
   }
-  const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
   const encoded = canonical.toString('base64');
   const chunks = encoded.match(/.{1,4096}/g);
   if (!chunks || chunks.join('') !== encoded) {
-    throw new Error('#1215 projection producer could not frame the canonical bytes');
+    throw new Error('#1215 projection producer could not frame canonical bytes: ' + target);
   }
-  const records = [
-    {
-      kind: 'begin',
-      checkout,
-      target,
-      node: process.versions.node,
-      prettier: version,
-      originalBytes: original.length,
-      originalSha256: digest(original),
-      canonicalBytes: canonical.length,
-      canonicalSha256: digest(canonical),
-      chunkCount: chunks.length,
-    },
-    ...chunks.map((data, index) => ({ kind: 'chunk', index, data })),
-    { kind: 'end', checkout, target, chunkCount: chunks.length },
-  ].map((record) => `PRINT1215_PROJECTION ${JSON.stringify(record)}`);
-  const report = `${records.join('\n')}\n`;
-  if (Buffer.byteLength(report, 'utf8') > limit) {
-    throw new Error('#1215 projection producer exceeded its aggregate report bound');
+  const binding = {
+    checkout, target, ordinal,
+    originalBytes: original.length, originalSha256: digest(original),
+    canonicalBytes: canonical.length, canonicalSha256: digest(canonical),
+    chunkCount: chunks.length,
+  };
+  records.push(
+    { kind: 'begin', ...binding },
+    ...chunks.map((data, index) => ({ kind: 'chunk', target, ordinal, index, data })),
+    { kind: 'end', ...binding },
+  );
+}
+records.push({ kind: 'report-end', checkout, targets, targetCount: targets.length });
+const report = records.map((record) =>
+  'PRINT1215_PROJECTION ' + JSON.stringify(record)).join('\n') + '\n';
+if (Buffer.byteLength(report, 'utf8') > limit) {
+  throw new Error('#1215 projection producer exceeded its aggregate report bound');
+}
+process.stdout.write(report);
+`;
+  const report = execFileSync(process.execPath, ['--input-type=module', '--eval', script], {
+    maxBuffer: limit,
+  });
+  if (report.length === 0 || report.length > limit) {
+    throw new Error('#1215 projection subprocess returned an invalid report size');
   }
-  console.log(report);
+  process.stdout.write(report);
 }, 30_000);
 
 const ingredient = (
