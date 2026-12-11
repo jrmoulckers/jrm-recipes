@@ -569,5 +569,12 @@ describe('bounded create observation', () => {
       state: 'unknown',
       reason: 'missing',
     });
+    expect(assessCreateCiEvidence([], Number.NaN)).toEqual({
+      state: 'unknown',
+      reason: 'schema',
+    });
+    expect(
+      assessCreateCiEvidence(Array.from({ length: 32769 }, () => phase), 1234567890123),
+    ).toEqual({ state: 'unknown', reason: 'capped' });
   });
 });

@@ -147,9 +147,10 @@ export function readCreateCiRecord(value: unknown): CreateCiRecord | undefined {
 
 /** A candidate is not a uniqueness certificate or a complete producer frontier. */
 export function assessCreateCiEvidence(values: readonly unknown[], fixtureNonce: number) {
-  if (!nonce.safeParse(fixtureNonce).success || values.length > MAX_EVENTS * 8) {
-    return { state: 'unknown', reason: 'cap_or_schema' } as const;
+  if (!Array.isArray(values) || !nonce.safeParse(fixtureNonce).success) {
+    return { state: 'unknown', reason: 'schema' } as const;
   }
+  if (values.length > MAX_EVENTS * 8) return { state: 'unknown', reason: 'capped' } as const;
   const invocations = new Set<string>();
   const events = new Set<string>();
   const received: CreateCiRecord[] = [];
