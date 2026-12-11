@@ -141,7 +141,10 @@ export async function retainCreateFixtureKey(
       unavailable('capped');
       return;
     }
-    await testInfo.attach('recipe-create-ci-fixture-key', { body, contentType: 'application/json' });
+    await testInfo.attach('recipe-create-ci-fixture-key', {
+      body,
+      contentType: 'application/json',
+    });
   } catch {
     unavailable('capture_error');
   }

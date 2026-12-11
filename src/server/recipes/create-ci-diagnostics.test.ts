@@ -243,9 +243,11 @@ describe('bounded create observation', () => {
 
   it('retains both exact fixture nonce bounds', async () => {
     for (const key of [1000000000000, 9999999999999]) {
-      await observeCreateRecipe({ title: `E2E target bounds ${key}` }, () => Promise.resolve(success));
+      const fixture = { title: `E2E target bounds ${key}` };
+      await observeCreateRecipe(fixture, () => Promise.resolve(success));
       const phases = records().filter(
-        (r) => r.event === 'recipe_create_ci_phase' && 'fixture_nonce' in r && r.fixture_nonce === key,
+        (r) =>
+          r.event === 'recipe_create_ci_phase' && 'fixture_nonce' in r && r.fixture_nonce === key,
       );
       expect(phases).toHaveLength(2);
       for (const phase of phases) {
@@ -730,16 +732,33 @@ describe('actual existing-case receipt producer', () => {
         ),
       ).toBe(true);
     }
-    const wrong = { ...receipt, fixture_nonce: 1234567890124 };
-    const assertSelected = (receipts: readonly unknown[]) => {
-      expect(receipts, 'join requires the selected case key, not another create').toEqual([expected]);
-    };
-    expect(() => assertSelected([receipt])).not.toThrow();
-    expect(() => assertSelected([wrong])).toThrow();
-    const missing = { ...receipt, fixture_nonce: undefined };
-    expect(() => assertSelected([missing])).toThrow();
-    expect(() => assertSelected([receipt, receipt])).toThrow();
   });
+
+  it.each(['substituted', 'removed', 'duplicate'] as const)(
+    'the selected-case assertion rejects the actual producer receipt when %s',
+    async (fault) => {
+      const info = reporter();
+      if (fault === 'duplicate') {
+        await retainCreateFixtureKey(info, input.title);
+        await retainCreateFixtureKey(info, input.title);
+      } else {
+        const altered = { ...expected, fixture_nonce: 1234567890124 };
+        if (fault === 'removed') Reflect.deleteProperty(altered, 'fixture_nonce');
+        const bytes = Buffer.from(JSON.stringify(altered), 'utf8');
+        const encode = vi.spyOn(Buffer, 'from').mockReturnValueOnce(bytes);
+        try {
+          await retainCreateFixtureKey(info, input.title);
+        } finally {
+          encode.mockRestore();
+        }
+      }
+      expect(() => packet(info)).toThrow(
+        fault === 'duplicate'
+          ? 'the selected Save has exactly one receipt'
+          : 'receipt is exactly the selected existing Save key',
+      );
+    },
+  );
 
   it('off mode performs no receipt inspection or reporter work', async () => {
     vi.stubEnv('RECIPE_CREATE_CI_DIAGNOSTICS', undefined);
