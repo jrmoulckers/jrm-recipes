@@ -16,6 +16,12 @@
  * Decoding can materialize at most 64 * 4096 closed-schema records. This raises
  * allowed memory and nested correlation work; no exact CPU/timing guarantee or
  * future uncapped-capacity claim follows from this measured quota revision.
+ * Append-only part-1 continuations share that same atomic pool; framing counts
+ * against physical limits. Successor seals and exact predecessor digests bind
+ * ordered parts without resetting logical identities or observation clocks.
+ * Allocation tries at most 64 slots; hashing covers only newly written slices.
+ * A valid tail without its own process-exit/seal means local finalization unknown,
+ * regardless of a parent's child-exit. Committed missing successors are faults.
  *
  * Checkpoints perturb scheduling. They do not prove a reset's cause or repair it.
  * Exact pool-idle age, kernel reset origin and missing process exits remain unknown.
@@ -75,6 +81,7 @@ const faults = [
   'control-failed',
   'lifecycle-mismatch',
   'missing-producer',
+  'incomplete-chain',
 ];
 const limitNames = [...Object.keys(limits), 'pending'];
 const integer = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -188,6 +195,10 @@ export function encodeSlotRecord(event, initial) {
 }
 
 export function decodeSlot(buffer) {
+  return readPart(buffer).rows;
+}
+
+function decodeLegacySlot(buffer) {
   if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.at(-1) !== 10) throw fault('invalid');
   let encoded;
   try {
@@ -228,6 +239,71 @@ export function decodeSlot(buffer) {
     );
   }
   return rows;
+}
+
+const slotNumber = (value) => integer(value) && value < limits.slots;
+const exactKeys = (value, keys) =>
+  value && typeof value === 'object' && Object.keys(value).sort().join(',') === keys;
+
+function readPart(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) throw fault('incomplete-chain');
+  let first;
+  try {
+    first = JSON.parse(buffer.toString('utf8').split('\n', 1)[0]);
+  } catch {
+    throw fault('invalid');
+  }
+  if (first?.format !== 'part-1') {
+    const rows = decodeLegacySlot(buffer);
+    return { rows, frame: null, seal: null, physical: rows.length };
+  }
+  const lines = buffer.toString('utf8').split('\n');
+  let incomplete = buffer.at(-1) !== 10;
+  if (!incomplete) lines.pop();
+  const physical = lines.length;
+  const entries = [];
+  for (const line of lines) {
+    try { entries.push(JSON.parse(line)); }
+    catch { incomplete = true; break; }
+  }
+  if (
+    !exactKeys(first, 'event,format,initial,part,previous,stream') ||
+    !slotNumber(first.stream) || !slotNumber(first.part) ||
+    (first.part === 0 ? first.previous !== null :
+      !exactKeys(first.previous, 'digest,slot') ||
+      !slotNumber(first.previous.slot) ||
+      typeof first.previous.digest !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(first.previous.digest))
+  ) throw fault('invalid');
+  const initial = validateEvent(first.initial);
+  const event = validateEvent(first.event);
+  if (
+    initial.kind !== 'process-start' || initial.sequence !== 1 ||
+    ['schema', 'scope', 'pid', 'threadId'].some((key) => event[key] !== initial[key]) ||
+    (first.part === 0 ? JSON.stringify(event) !== JSON.stringify(initial) :
+      event.kind === 'process-start' || event.sequence <= 1)
+  ) throw fault('invalid');
+  let seal = null;
+  if (entries.length > 1 && entries.at(-1)?.seal) {
+    seal = entries.pop();
+    if (
+      !integer(seal.sequence) ||
+      (seal.seal === 'next'
+        ? !exactKeys(seal, 'seal,sequence,slot') || !slotNumber(seal.slot)
+        : seal.seal !== 'terminal' || !exactKeys(seal, 'seal,sequence'))
+    ) throw fault('invalid');
+  }
+  const legacy = Buffer.from(
+    `${JSON.stringify({ format: 'tuple-1', event: initial })}\n` +
+    entries.slice(1).map((tuple) => JSON.stringify(tuple)).join('\n') +
+    (entries.length > 1 ? '\n' : ''),
+  );
+  const rows = [event, ...decodeLegacySlot(legacy).slice(1)];
+  if (rows.some((row, index) => row.sequence !== event.sequence + index)) throw fault('invalid');
+  if (seal && seal.sequence !== rows.at(-1).sequence + (seal.seal === 'next' ? 1 : 0)) {
+    throw fault('invalid');
+  }
+  return { rows, frame: first, seal, physical, incomplete };
 }
 
 export function ownedDirectory(name = 'ci-artifact/sitemap-evidence/run') {
@@ -298,18 +374,14 @@ export function notifyCaptureFailure() {
 
 export function createWriter(directory, scope) {
   if (!scopes.includes(scope)) throw fault('invalid');
-  let fd;
-  let reservedSlot;
-  for (let slot = 0; slot < limits.slots; slot++) {
-    try {
-      fd = openSync(join(directory, `slot-${slot}.ndjson`), 'wx', 0o600);
-      reservedSlot = slot;
-      break;
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw fault('capture-failed');
+  function reserve() {
+    for (let slot = 0; slot < limits.slots; slot++) {
+      try {
+        return { fd: openSync(join(directory, `slot-${slot}.ndjson`), 'wx', 0o600), slot };
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw fault('capture-failed');
+      }
     }
-  }
-  if (fd === undefined) {
     try {
       const marker = openSync(join(directory, 'overflow'), 'wx', 0o600);
       closeSync(marker);
@@ -318,10 +390,54 @@ export function createWriter(directory, scope) {
     }
     throw fault('truncated', 'slots');
   }
+  const first = reserve();
+  let fd = first.fd;
+  let reservedSlot = first.slot;
+  let part = 0;
+  let previous = null;
+  let digest = createHash('sha256');
   let bytes = 0;
   let records = 0;
+  let sequence = 0;
   let failed = false;
+  let closed = false;
   let initial;
+  function write(buffer) {
+    if (closed) throw fault('capture-failed');
+    if (bytes + buffer.length > limits.bytes || records >= limits.records) {
+      throw fault('truncated', bytes + buffer.length > limits.bytes ? 'bytes' : 'records');
+    }
+    let written = 0;
+    while (written < buffer.length) {
+      const count = writeSync(fd, buffer, written, buffer.length - written);
+      if (count === 0) throw fault('capture-failed');
+      digest.update(buffer.subarray(written, written + count));
+      written += count;
+    }
+    bytes += buffer.length;
+    records++;
+  }
+  const frame = (value) => Buffer.from(`${JSON.stringify(value)}\n`);
+  function continuePart() {
+    const next = reserve();
+    let prior;
+    try {
+      write(frame({ seal: 'next', slot: next.slot, sequence: sequence + 1 }));
+      prior = { slot: reservedSlot, digest: digest.copy().digest('hex') };
+      closeSync(fd);
+    } catch (error) {
+      closeSync(next.fd);
+      throw error;
+    }
+    fd = next.fd;
+    reservedSlot = next.slot;
+    part++;
+    previous = prior;
+    bytes = 0;
+    records = 0;
+    digest = createHash('sha256');
+    return true;
+  }
   function append(kind, fields = {}, terminal = false, observed = clock()) {
     if (failed && !terminal) return;
     if (
@@ -338,30 +454,37 @@ export function createWriter(directory, scope) {
       ppid: process.ppid,
       threadId,
       workerIndex: worker !== undefined && /^\d+$/.test(worker) ? Number(worker) : null,
-      sequence: records + 1,
+      sequence: sequence + 1,
       monoNs: observed.monoNs,
       wallMs: observed.wallMs,
       kind,
       ...fields,
     });
-    const buffer = encodeSlotRecord(event, initial);
+    if (!initial && kind !== 'process-start') throw fault('invalid');
+    let buffer = records === 0
+      ? frame({ format: 'part-1', stream: first.slot, part, previous, initial: initial ?? event, event })
+      : encodeSlotRecord(event, initial);
     if (
       !terminal &&
-      (records >= limits.records - 1 || bytes + buffer.length > limits.bytes - 1024)
+      (records >= limits.records - 2 || bytes + buffer.length > limits.bytes - 1024)
     ) {
-      fail('truncated', records >= limits.records - 1 ? 'records' : 'bytes');
+      try {
+        if (continuePart()) {
+          buffer = frame({ format: 'part-1', stream: first.slot, part, previous, initial, event });
+          write(buffer);
+          sequence++;
+          return;
+        }
+      } catch (error) {
+        fail(error.evidenceCode ?? 'capture-failed', error.hitLimit ?? null);
+        return;
+      }
+      fail('truncated', records >= limits.records - 2 ? 'records' : 'bytes');
       return;
     }
-    if (bytes + buffer.length > limits.bytes || records >= limits.records) throw fault('truncated');
-    let written = 0;
-    while (written < buffer.length) {
-      const count = writeSync(fd, buffer, written, buffer.length - written);
-      if (count === 0) throw fault('capture-failed');
-      written += count;
-    }
-    bytes += buffer.length;
+    write(buffer);
     if (!initial) initial = event;
-    records++;
+    sequence++;
   }
   function fail(reason, hitLimit = null) {
     if (failed) return;
@@ -387,7 +510,10 @@ export function createWriter(directory, scope) {
     append,
     fail,
     close() {
+      if (closed) throw fault('capture-failed');
+      write(frame({ seal: 'terminal', sequence }));
       closeSync(fd);
+      closed = true;
     },
   };
 }
@@ -399,8 +525,8 @@ const processKey = (event) => `${event.pid}:${event.threadId}`;
 export function inspectCapture(directory, scope) {
   if (!scopes.includes(scope)) throw fault('invalid');
   const names = readdirSync(directory);
-  if (names.includes('overflow')) throw fault('truncated', 'slots');
-  if (names.some((name) => !/^(slot-\d+\.ndjson|fault-\d+\.json|controls\.json)$/.test(name))) {
+  let chainFailure = names.includes('overflow') ? fault('truncated', 'slots') : null;
+  if (names.some((name) => !/^(slot-\d+\.ndjson|fault-\d+\.json|controls\.json|overflow)$/.test(name))) {
     throw fault('invalid');
   }
   const slots = names.filter((name) => /^slot-\d+\.ndjson$/.test(name)).sort();
@@ -409,6 +535,8 @@ export function inspectCapture(directory, scope) {
   const all = [];
   const identities = new Set();
   const slotPopulations = [];
+  const parts = new Map();
+  const localFinalizationUnknown = [];
   let bytes = 0;
   const markers = names.filter((name) => /^fault-\d+\.json$/.test(name));
   if (markers.length > limits.slots) throw fault('truncated', 'metadata');
@@ -432,37 +560,96 @@ export function inspectCapture(directory, scope) {
     ) {
       throw fault('invalid');
     }
-    if (marker.scope === scope) throw fault('capture-failed');
+    if (marker.scope === scope) chainFailure = fault('capture-failed');
   }
   for (const name of slots) {
     const buffer = readOwned(join(directory, name), limits.bytes);
     bytes += buffer.length;
-    if (!buffer.length || buffer.at(-1) !== 10) throw fault('invalid');
-    const rows = decodeSlot(buffer);
-    if (rows.length > limits.records) throw fault('truncated');
-    if (
-      rows[0].kind !== 'process-start' ||
-      identities.has(processKey(rows[0])) ||
-      rows.some(
-        (event, index) =>
-          event.sequence !== index + 1 ||
-          processKey(event) !== processKey(rows[0]) ||
-          event.scope !== rows[0].scope,
-      )
-    ) {
-      throw fault('invalid');
+    const slot = Number(name.match(/^slot-(\d+)\.ndjson$/)[1]);
+    if (!slotNumber(slot) || name !== `slot-${slot}.ndjson` || parts.has(slot)) throw fault('invalid');
+    let decoded;
+    try {
+      decoded = readPart(buffer);
+    } catch (error) {
+      if (!(error instanceof EvidenceFault)) throw error;
+      chainFailure ??= error;
+      continue;
     }
-    identities.add(processKey(rows[0]));
+    const { rows, physical, frame: header } = decoded;
+    if (decoded.incomplete) chainFailure ??= fault('incomplete-chain');
+    if (physical > limits.records) throw fault('truncated', 'records');
+    parts.set(slot, { ...decoded, slot, digest: createHash('sha256').update(buffer).digest('hex') });
     slotPopulations.push({
       pid: rows[0].pid,
       threadId: rows[0].threadId,
       scope: rows[0].scope,
       bytes: buffer.length,
-      records: rows.length,
+      records: physical,
+      logicalEvents: rows.length,
+      stream: header?.stream ?? slot,
+      part: header?.part ?? 0,
       hitLimit: rows.find((event) => event.kind === 'capture-fault')?.hitLimit ?? null,
     });
-    all.push(...rows);
   }
+  const visited = new Set();
+  for (const root of parts.values()) {
+    if (root.frame && root.frame.part !== 0) continue;
+    const initial = root.frame?.initial ?? root.rows[0];
+    if (initial.kind !== 'process-start' || initial.sequence !== 1) throw fault('invalid');
+    if (identities.has(processKey(initial))) {
+      if (chainFailure) continue;
+      throw fault('invalid');
+    }
+    identities.add(processKey(initial));
+    let current = root;
+    let expected = 1;
+    let ordinal = 0;
+    let starts = 0;
+    let readiness = 0;
+    let ownExited = false;
+    while (current) {
+      if (visited.has(current.slot)) { chainFailure ??= fault('incomplete-chain'); break; }
+      const header = current.frame;
+      if (header && (
+        header.stream !== root.slot || header.part !== ordinal ||
+        JSON.stringify(header.initial) !== JSON.stringify(initial)
+      )) { chainFailure ??= fault('incomplete-chain'); break; }
+      if (current.rows.some((event, index) =>
+        event.sequence !== expected + index ||
+        processKey(event) !== processKey(initial) || event.scope !== initial.scope
+      )) { chainFailure ??= fault('invalid'); break; }
+      starts += current.rows.filter((event) => event.kind === 'process-start').length;
+      readiness += current.rows.filter((event) => event.kind === 'process-ready').length;
+      if (starts !== 1 || readiness > 1) { chainFailure ??= fault('invalid'); break; }
+      visited.add(current.slot);
+      all.push(...current.rows);
+      ownExited ||= current.rows.some((event) => event.kind === 'process-exit');
+      expected += current.rows.length;
+      if (current.seal?.seal === 'next') {
+        const next = parts.get(current.seal.slot);
+        if (
+          !next?.frame || next.frame.previous?.slot !== current.slot ||
+          next.frame.previous.digest !== current.digest ||
+          current.seal.sequence !== expected
+        ) {
+          if (!chainFailure || chainFailure.evidenceCode === 'invalid') chainFailure = fault('incomplete-chain');
+          break;
+        }
+        current = next;
+        ordinal++;
+      } else {
+        if (header && !current.seal) {
+          if (ownExited) {
+            chainFailure ??= fault('incomplete-chain');
+          } else if (initial.scope === scope) {
+            localFinalizationUnknown.push({ pid: initial.pid, threadId: initial.threadId, stream: root.slot });
+          }
+        }
+        current = null;
+      }
+    }
+  }
+  if ([...parts.keys()].some((slot) => !visited.has(slot))) chainFailure ??= fault('incomplete-chain');
   const events = all.filter((event) => event.scope === scope);
   const failed = events.find((event) => event.kind === 'capture-fault');
   const ready = new Set(events.filter((event) => event.kind === 'process-ready').map(processKey));
@@ -598,6 +785,7 @@ export function inspectCapture(directory, scope) {
         .filter(([key]) => !ready.has(key))
         .map(([, actor]) => actor),
       unsupportedThreads: [...relevantActors.values()].filter((actor) => actor.threadId !== 0),
+      localFinalizationUnknown,
     },
     population: {
       slots: slots.length,
@@ -605,9 +793,13 @@ export function inspectCapture(directory, scope) {
       transientBytes: bytes,
       metadataBytes,
       transientEvents: all.length,
+      transientPhysicalRecords: slotPopulations.reduce((total, entry) => total + entry.records, 0),
+      decodedParts: parts.size,
+      streams: identities.size,
       scopedEvents: events.length,
       selectedBytes: output.length,
       selectedEvents: selected.length,
+      localFinalizationUnknown,
       clientSockets: clients.length,
       correlatedServerSockets: servers.size,
       requestObjects: selectedRequests.size,
@@ -619,6 +811,10 @@ export function inspectCapture(directory, scope) {
     const error = fault(failed.fault, failed.hitLimit);
     error.capture = capture;
     throw error;
+  }
+  if (chainFailure) {
+    chainFailure.capture = capture;
+    throw chainFailure;
   }
   return capture;
 }
@@ -824,13 +1020,13 @@ export function retain(
     state: 'missing',
     audience: 'existing-public-repository-actions-readers',
     retention: 'existing-uploader-unchanged',
-    storage: 'lossless-tuples-1-with-explicit-sequence-and-clocks',
+    storage: 'append-only-parts-1-lossless-tuples-1',
     runtime: { node: process.versions.node.split('.').map(Number), playwright: null },
     limits,
     unknowns: [
       'exact-idle-age',
       'kernel-reset-origin',
-      'unobserved-process-termination',
+      'local-finalization-unobserved-even-with-parent-exit',
       'unrelated-wrapper-initialization',
       'undiscovered-thread-or-server-replacement',
       'unobserved-concurrent-service-producer',

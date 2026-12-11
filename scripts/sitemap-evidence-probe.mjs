@@ -19,8 +19,9 @@ import { notifyCaptureFailure, ownedDirectory, scenarios } from './sitemap-evide
 
 const [mode, role] = process.argv.slice(2);
 const canary = 'sitemap-canary-';
-const serverOnly = ['server-cap', 'server-finish', 'server-close'].includes(mode);
+const serverOnly = ['server-cap', 'server-finish', 'server-close', 'server-bytes'].includes(mode);
 let ownedChild;
+const helpers = [];
 const ownedConnections = [];
 
 async function serve() {
@@ -272,6 +273,51 @@ async function probe() {
   const [ready] = await once(child, 'message');
   if (!Number.isInteger(ready.port)) throw new Error('Synthetic server did not announce a port');
   process.env.E2E_PORT = String(ready.port);
+  if (mode === 'server-bytes') {
+    const client = fork(fileURLToPath(import.meta.url), [mode, 'hot-client'], {
+      env: { ...process.env, SITEMAP_EVIDENCE: '1' },
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    });
+    helpers.push(client);
+    client.stdout.on('data', consume);
+    client.stderr.on('data', consume);
+    const clientExit = once(client, 'exit');
+    const [started] = await once(client, 'message');
+    if (started.ready !== true) throw new Error('Synthetic sentinel client unavailable');
+    const sentinel = async () => {
+      const received = once(client, 'message');
+      client.send('get');
+      const [result] = await received;
+      if (result.status !== 200) throw new Error('Synthetic sentinel request failed');
+    };
+    await sentinel();
+    for (let index = 0; index < 740; index++) {
+      await new Promise((fulfill, reject) => {
+        get(`http://127.0.0.1:${ready.port}/sitemap.xml`, (response) => {
+          const socket = response.socket;
+          const closed = once(socket, 'close');
+          response.resume();
+          response.once('end', () => {
+            socket.end();
+            closed.then(() => {
+              if (response.statusCode === 200) fulfill();
+              else reject(new Error('Synthetic pressure response failed'));
+            }, reject);
+          });
+        }).once('error', reject);
+      });
+    }
+    await sentinel();
+    client.send('finish');
+    const [clientCode, clientSignal] = await clientExit;
+    if (clientCode !== 0 || clientSignal !== null) throw new Error('Synthetic sentinel process failed');
+    const received = once(child, 'message');
+    child.send('finish');
+    const [message] = await received;
+    const [childExit, childSignal] = await exited;
+    if (message.requests !== 742) throw new Error('Synthetic pressure population differs');
+    return { statusCode: 200, errorCode: null, requests: message.requests, childExit, childSignal };
+  }
   if (serverOnly) {
     const plainGet = () =>
       new Promise((fulfill, reject) => {
@@ -394,8 +440,31 @@ async function probe() {
   return { statusCode, errorCode, requests, childExit, childSignal };
 }
 
+async function hotClient() {
+  process.send({ ready: true });
+  while (true) {
+    const [message] = await once(process, 'message');
+    if (message === 'finish') {
+      process.disconnect();
+      return;
+    }
+    if (message !== 'get') throw new Error('Invalid synthetic sentinel command');
+    const context = await request.newContext();
+    let status;
+    try {
+      const response = await context.get(`http://127.0.0.1:${process.env.E2E_PORT}/sitemap.xml`);
+      status = response.status();
+    } finally {
+      await context.dispose();
+    }
+    process.send({ status });
+  }
+}
+
 if (role === 'server') {
   await serve();
+} else if (role === 'hot-client') {
+  await hotClient();
 } else {
   try {
     console.log(JSON.stringify(await probe()));
@@ -405,6 +474,9 @@ if (role === 'server') {
   } finally {
     if (ownedChild && ownedChild.exitCode === null && ownedChild.signalCode === null) {
       ownedChild.kill('SIGKILL');
+    }
+    for (const helper of helpers) {
+      if (helper.exitCode === null && helper.signalCode === null) helper.kill('SIGKILL');
     }
   }
 }
