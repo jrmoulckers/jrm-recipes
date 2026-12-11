@@ -196,11 +196,11 @@ async function openPrint(page: Page, fixture: Fixture, locale: Locale) {
 }
 
 async function assertPrint(page: Page, amounts: readonly string[], servings: number) {
-  await expect(printable(page)).toContainText(`${servings} servings`);
   await expect(printRows(page), '#1215 selected quantities must reach the printable consumer').toHaveText(
     lines(amounts),
     { useInnerText: true },
   );
+  await expect(printable(page)).toContainText(`${servings} servings`);
 }
 
 for (const { locale, width } of handoffs) {
