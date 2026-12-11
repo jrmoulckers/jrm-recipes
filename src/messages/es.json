@@ -715,8 +715,10 @@
       "titleToast": "Tu receta necesita un título.",
       "groupToast": "Elige un grupo o cambia la visibilidad de la receta.",
       "quantity": "Introduce un número o una fracción válidos, o deja la cantidad en blanco.",
-      "servings": "Introduce un número entero de 1 a 1000 o deja las porciones en blanco."
+      "servings": "Introduce un número entero de 1 a 1000 o deja las porciones en blanco.",
+      "stepTimer": "Introduce un número no negativo de minutos que no supere los {maxMinutes} minutos después de redondear a segundos enteros."
     },
+    "timerForStep": "Temporizador del paso {position}",
     "nav": {
       "aria": "Secciones de la receta",
       "progressAria": "Progreso de la receta: {done} de {total} secciones empezadas. Mostrar las secciones.",
