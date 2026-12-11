@@ -741,10 +741,7 @@ export function sameApplicability(before, after) {
   )
     return false;
   const changes = resourceChanges(before, after);
-  if (
-    !changes ||
-    changes.some((change) => change.kind === 'unclassified' || change.after === null)
-  )
+  if (!changes || changes.some((change) => change.kind === 'unclassified' || change.after === null))
     return false;
   const delta = changes.reduce(
     (sum, change) => sum + (change.after ?? 0) - (change.before ?? 0),
