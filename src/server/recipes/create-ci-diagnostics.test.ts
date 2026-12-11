@@ -82,6 +82,7 @@ beforeEach(() => {
   expect(performance.timeOrigin).toBe(clock.origin);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -155,7 +156,7 @@ describe('bounded create observation', () => {
     expect(records()[0]).toMatchObject({ state: 'activation_rejected' });
   });
 
-  it.each([1000000000000, 9999999999999])('retains the exact boundary nonce %s', async (key) => {
+  it.each([1000000000000, 9999999999999])('keeps boundary nonce %s', async (key) => {
     await observeCreateRecipe({ title: `E2E target bounds ${key}` }, () => Promise.resolve(success));
     const phases = records().filter((r) => r.event === 'recipe_create_ci_phase');
     expect(phases).toHaveLength(2);
@@ -452,30 +453,6 @@ describe('bounded create observation', () => {
       throw new Error('CANARY_CONTEXT');
     });
 
-    it('does not replace a started promise if context restoration throws', async () => {
-      const secondary = new Error('CANARY_SECONDARY');
-      const primary = new Error('CANARY_PRIMARY', { cause: secondary });
-      const original = Promise.reject<typeof success>(primary);
-      const operation = vi.fn(() => original);
-      const context = vi.spyOn(AsyncLocalStorage.prototype, 'run');
-      context.mockImplementationOnce((_store, callback) => {
-        callback();
-        throw new Error('CANARY_RESTORE');
-      });
-      let returned: Promise<typeof success>;
-      try {
-        returned = observeCreateRecipe(input, operation);
-      } finally {
-        context.mockRestore();
-      }
-      expect(returned).toBe(original);
-      await expect(returned).rejects.toBe(primary);
-      expect(primary.cause).toBe(secondary);
-      expect(operation).toHaveBeenCalledOnce();
-      expect(records()).toContainEqual(
-        expect.objectContaining({ state: 'capture_error', reason: 'runtime_unavailable' }),
-      );
-    });
     let returned: Promise<typeof success>;
     try {
       returned = observeCreateRecipe(input, operation);
@@ -489,6 +466,31 @@ describe('bounded create observation', () => {
       expect.objectContaining({ state: 'capture_error', reason: 'runtime_unavailable' }),
     );
     expect(delivered.join('')).not.toContain('CANARY');
+  });
+
+  it('preserves a started promise when context restoration fails', async () => {
+    const secondary = new Error('CANARY_SECONDARY');
+    const primary = new Error('CANARY_PRIMARY', { cause: secondary });
+    const original = Promise.reject<typeof success>(primary);
+    const operation = vi.fn(() => original);
+    const context = vi.spyOn(AsyncLocalStorage.prototype, 'run');
+    context.mockImplementationOnce((_store, callback) => {
+      callback();
+      throw new Error('CANARY_RESTORE');
+    });
+    let returned: Promise<typeof success>;
+    try {
+      returned = observeCreateRecipe(input, operation);
+    } finally {
+      context.mockRestore();
+    }
+    expect(returned).toBe(original);
+    await expect(returned).rejects.toBe(primary);
+    expect(primary.cause).toBe(secondary);
+    expect(operation).toHaveBeenCalledOnce();
+    expect(records()).toContainEqual(
+      expect.objectContaining({ state: 'capture_error', reason: 'runtime_unavailable' }),
+    );
   });
 
   it('rejects malformed phases before emission without leaking their contents', async () => {
