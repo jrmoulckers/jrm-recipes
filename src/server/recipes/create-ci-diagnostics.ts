@@ -199,19 +199,37 @@ const host = globalThis as typeof globalThis & {
   };
 };
 
+function runtimePublicDeclaration(
+  name: 'NEXT_PUBLIC_DEV_AUTH_BYPASS' | 'NEXT_PUBLIC_APP_URL',
+): string | undefined {
+  return name === 'NEXT_PUBLIC_DEV_AUTH_BYPASS'
+    ? process.env.NEXT_PUBLIC_DEV_AUTH_BYPASS
+    : process.env.NEXT_PUBLIC_APP_URL;
+}
+
 function activeVenue(): boolean {
-  return (
-    process.env.GITHUB_ACTIONS === 'true' &&
-    process.env.CI === 'true' &&
-    process.env.GITHUB_JOB === 'e2e' &&
-    process.env.E2E_DISPOSABLE_DATABASE === '1' &&
-    process.env.E2E_IDENTITY_SELECTOR === '1' &&
-    process.env.NEXT_PUBLIC_DEV_AUTH_BYPASS === '1' &&
-    process.env.SKIP_ENV_VALIDATION === '1' &&
-    process.env.NEXT_PUBLIC_APP_URL === 'http://localhost:3000' &&
-    process.env.VERCEL === undefined &&
-    process.env.VERCEL_ENV === undefined
-  );
+  try {
+    return (
+      process.env.GITHUB_ACTIONS === 'true' &&
+      process.env.CI === 'true' &&
+      process.env.GITHUB_JOB === 'e2e' &&
+      process.env.E2E_DISPOSABLE_DATABASE === '1' &&
+      process.env.E2E_IDENTITY_SELECTOR === '1' &&
+      runtimePublicDeclaration('NEXT_PUBLIC_DEV_AUTH_BYPASS') === '1' &&
+      process.env.SKIP_ENV_VALIDATION === '1' &&
+      runtimePublicDeclaration('NEXT_PUBLIC_APP_URL') === 'http://localhost:3000' &&
+      process.env.VERCEL === undefined &&
+      process.env.VERCEL_ENV === undefined
+    );
+  } catch {
+    const holder = host.__heirloomCreateCiV2;
+    if (holder && !holder.failed) {
+      holder.failed = true;
+      if (holder.capture) stop(holder.capture, 'runtime_unavailable');
+      else unscopedFailure('unsupported', 'runtime_unavailable');
+    }
+    return false;
+  }
 }
 
 function unscopedFailure(
@@ -324,6 +342,7 @@ function begin(input: unknown): { capture: Capture; invocation: Invocation } | u
   if (process.env.RECIPE_CREATE_CI_DIAGNOSTICS !== '1') return;
   const holder = (host.__heirloomCreateCiV2 ??= {});
   if (!activeVenue()) {
+    if (holder.failed) return;
     if (!holder.rejected) {
       holder.rejected = true;
       unscopedFailure('activation_rejected', 'venue_mismatch');

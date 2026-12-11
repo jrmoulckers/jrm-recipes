@@ -156,11 +156,84 @@ describe('bounded create observation', () => {
     expect(records()[0]).toMatchObject({ state: 'activation_rejected' });
   });
 
-  it.each([1000000000000, 9999999999999])('keeps boundary nonce %s', async (key) => {
-    await observeCreateRecipe({ title: `E2E target bounds ${key}` }, () => Promise.resolve(success));
-    const phases = records().filter((r) => r.event === 'recipe_create_ci_phase');
-    expect(phases).toHaveLength(2);
-    for (const phase of phases) expect(phase).toMatchObject({ fixture_nonce: key });
+  it.each([
+    ['NEXT_PUBLIC_DEV_AUTH_BYPASS', undefined],
+    ['NEXT_PUBLIC_DEV_AUTH_BYPASS', '0'],
+    ['NEXT_PUBLIC_APP_URL', undefined],
+    ['NEXT_PUBLIC_APP_URL', 'not-the-loopback-declaration'],
+  ] as const)(
+    'uses live %s declarations, not simulated build constants (%s)',
+    async (key, value) => {
+      const descriptor = Object.getOwnPropertyDescriptor;
+      const inspect = vi.fn((target: object, name: string | symbol) => descriptor(target, name));
+      const fixture = new Proxy(input, { getOwnPropertyDescriptor: inspect });
+      const declarations = vi.spyOn(Object, 'getOwnPropertyDescriptor');
+      declarations.mockImplementation((target, name) => {
+        if (target === process.env && name === key) {
+          return value === undefined
+            ? undefined
+            : { value, enumerable: true, configurable: true, writable: true };
+        }
+        return descriptor(target, name);
+      });
+      let returned: Promise<typeof success>;
+      try {
+        // This discriminates lookup forms; it is not an actual Next bundle probe.
+        expect(process.env[key]).toBe(venue[key]);
+        returned = observeCreateRecipe(fixture, () => Promise.resolve(success));
+      } finally {
+        declarations.mockRestore();
+      }
+      expect(await returned).toBe(success);
+      expect(inspect).not.toHaveBeenCalled();
+      expect(records()).toEqual([
+        {
+          v: 2,
+          coverage: 'prefix_only',
+          event: 'recipe_create_ci_capture',
+          state: 'activation_rejected',
+          reason: 'venue_mismatch',
+        },
+      ]);
+    },
+  );
+
+  it('preserves the operation when runtime declaration lookup fails', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor;
+    const primary = new Error('CANARY_PRIMARY');
+    const operation = vi.fn(() => Promise.reject(primary));
+    const declarations = vi.spyOn(Object, 'getOwnPropertyDescriptor');
+    declarations.mockImplementation((target, name) => {
+      if (target === process.env && name === 'NEXT_PUBLIC_DEV_AUTH_BYPASS') {
+        throw new Error('CANARY_LOOKUP');
+      }
+      return descriptor(target, name);
+    });
+    let returned: Promise<typeof success>;
+    try {
+      returned = observeCreateRecipe(input, operation);
+    } finally {
+      declarations.mockRestore();
+    }
+    await expect(returned).rejects.toBe(primary);
+    expect(operation).toHaveBeenCalledOnce();
+    expect(records()).toContainEqual(
+      expect.objectContaining({ state: 'unsupported', reason: 'runtime_unavailable' }),
+    );
+    expect(delivered.join('')).not.toContain('CANARY');
+  });
+
+  it('retains both exact fixture nonce bounds', async () => {
+    for (const key of [1000000000000, 9999999999999]) {
+      await observeCreateRecipe({ title: `E2E target bounds ${key}` }, () => Promise.resolve(success));
+      const phases = records().filter(
+        (r) => r.event === 'recipe_create_ci_phase' && 'fixture_nonce' in r && r.fixture_nonce === key,
+      );
+      expect(phases).toHaveLength(2);
+      for (const phase of phases) {
+        expect(phase).toMatchObject({ fixture_nonce: key });
+      }
+    }
   });
 
   it.each([
