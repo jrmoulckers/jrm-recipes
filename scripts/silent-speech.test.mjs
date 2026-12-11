@@ -77,21 +77,42 @@ function fixture(ownDescriptor = true) {
   return { page, window, original, descriptor };
 }
 
+function primaryFailure(message) {
+  return new Error(message);
+}
+
+async function reportJourney(journey, page, primary) {
+  const stack = primary.stack;
+  try {
+    await journey.body({ page });
+  } catch (error) {
+    expect(error).toBeInstanceOf(AggregateError);
+    expect(error.errors).toHaveLength(2);
+    expect(error.errors[0]).toBe(primary);
+    expect(error.cause).toBe(primary);
+    expect(error.cause.stack).toBe(stack);
+    throw error;
+  }
+  throw new Error('Expected the actual journey to report its primary failure');
+}
+
 if (journeys.length !== 2) throw new Error('Expected both real speech journeys');
 for (const [index, journey] of journeys.entries()) {
   test('pre-navigation ' + index, async () => {
     const { page } = fixture();
-    page.navigate = async () => { throw new Error('PRIMARY setup ECONNRESET control'); };
-    await journey.body({ page });
+    const primary = primaryFailure('PRIMARY setup ECONNRESET control');
+    page.navigate = async () => { throw primary; };
+    await reportJourney(journey, page, primary);
   });
   test('body and cleanup ' + index, async () => {
     const { page, window } = fixture();
+    const primary = primaryFailure('PRIMARY body control');
     page.navigate = async () => {
       page.initialize();
       delete window.__bug1186Speech;
-      throw new Error('PRIMARY body control');
+      throw primary;
     };
-    await journey.body({ page });
+    await reportJourney(journey, page, primary);
   });
 }
 test('cleanup-only missing mock', async () => {
@@ -184,6 +205,9 @@ test('primary only', async () => {
         expect(diagnostic.indexOf(primary)).toBeLessThan(
           diagnostic.indexOf('Secondary cleanup failure:'),
         );
+        const cause = diagnostic.slice(diagnostic.indexOf('[cause]:'));
+        expect(cause.startsWith(`[cause]: Error: ${primary}\n`)).toBe(true);
+        expect(cause).toContain('at primaryFailure (');
       }
     }
     const missing = result('cleanup-only missing mock');
