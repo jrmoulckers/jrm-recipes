@@ -9,6 +9,14 @@
  * Public experimental Node channels are exercised against the installed runtime,
  * not presumed supported because channel(name) exists. No HTTP policy is changed.
  *
+ * Reviewed diagnostic record quota: 2048 -> 4096 per slot. Run48748230503
+ * stopped at 261232 bytes / 1230 records (bytes); after lossless encoding,
+ * run48761643760 stopped at 153019 bytes / 2048 records (records).
+ * The 64-slot / 16MiB transient, 256KiB-slot and 4MiB-selected byte caps stay.
+ * Decoding can materialize at most 64 * 4096 closed-schema records. This raises
+ * allowed memory and nested correlation work; no exact CPU/timing guarantee or
+ * future uncapped-capacity claim follows from this measured quota revision.
+ *
  * Checkpoints perturb scheduling. They do not prove a reset's cause or repair it.
  * Exact pool-idle age, kernel reset origin and missing process exits remain unknown.
  * If both storage and stderr become unavailable, fault delivery itself is unknown;
@@ -37,7 +45,7 @@ const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const limits = Object.freeze({
   slots: 64,
   bytes: 256 * 1024,
-  records: 2048,
+  records: 4096,
   sockets: 256,
   requests: 256,
   children: 64,
@@ -166,22 +174,28 @@ export function encodeSlotRecord(event, initial) {
   if (['schema', 'scope', 'pid', 'threadId'].some((key) => event[key] !== initial[key])) {
     throw fault('invalid');
   }
-  return Buffer.from(`${JSON.stringify([
-    event.kind,
-    event.ppid,
-    event.workerIndex,
-    event.sequence,
-    event.monoNs,
-    event.wallMs,
-    ...Object.keys(shapes[event.kind]).map((key) => event[key]),
-  ])}\n`);
+  return Buffer.from(
+    `${JSON.stringify([
+      event.kind,
+      event.ppid,
+      event.workerIndex,
+      event.sequence,
+      event.monoNs,
+      event.wallMs,
+      ...Object.keys(shapes[event.kind]).map((key) => event[key]),
+    ])}\n`,
+  );
 }
 
 export function decodeSlot(buffer) {
   if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.at(-1) !== 10) throw fault('invalid');
   let encoded;
   try {
-    encoded = buffer.toString('utf8').trimEnd().split('\n').map((line) => JSON.parse(line));
+    encoded = buffer
+      .toString('utf8')
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line));
   } catch {
     throw fault('invalid');
   }
@@ -197,19 +211,21 @@ export function decodeSlot(buffer) {
     if (!Array.isArray(tuple) || !Object.hasOwn(shapes, tuple[0])) throw fault('invalid');
     const keys = Object.keys(shapes[tuple[0]]);
     if (tuple.length !== keys.length + 6) throw fault('invalid');
-    rows.push(validateEvent({
-      schema: initial.schema,
-      scope: initial.scope,
-      pid: initial.pid,
-      ppid: tuple[1],
-      threadId: initial.threadId,
-      workerIndex: tuple[2],
-      sequence: tuple[3],
-      monoNs: tuple[4],
-      wallMs: tuple[5],
-      kind: tuple[0],
-      ...Object.fromEntries(keys.map((key, index) => [key, tuple[index + 6]])),
-    }));
+    rows.push(
+      validateEvent({
+        schema: initial.schema,
+        scope: initial.scope,
+        pid: initial.pid,
+        ppid: tuple[1],
+        threadId: initial.threadId,
+        workerIndex: tuple[2],
+        sequence: tuple[3],
+        monoNs: tuple[4],
+        wallMs: tuple[5],
+        kind: tuple[0],
+        ...Object.fromEntries(keys.map((key, index) => [key, tuple[index + 6]])),
+      }),
+    );
   }
   return rows;
 }
@@ -308,7 +324,10 @@ export function createWriter(directory, scope) {
   let initial;
   function append(kind, fields = {}, terminal = false, observed = clock()) {
     if (failed && !terminal) return;
-    if (!Object.hasOwn(shapes, kind) || Object.keys(fields).some((key) => !Object.hasOwn(shapes[kind], key))) {
+    if (
+      !Object.hasOwn(shapes, kind) ||
+      Object.keys(fields).some((key) => !Object.hasOwn(shapes[kind], key))
+    ) {
       throw fault('invalid');
     }
     const worker = process.env.TEST_WORKER_INDEX;
@@ -446,11 +465,11 @@ export function inspectCapture(directory, scope) {
   }
   const events = all.filter((event) => event.scope === scope);
   const failed = events.find((event) => event.kind === 'capture-fault');
-  const ready = new Set(
-    events.filter((event) => event.kind === 'process-ready').map(processKey),
-  );
+  const ready = new Set(events.filter((event) => event.kind === 'process-ready').map(processKey));
   const starts = new Map(
-    events.filter((event) => event.kind === 'process-start').map((event) => [processKey(event), event]),
+    events
+      .filter((event) => event.kind === 'process-start')
+      .map((event) => [processKey(event), event]),
   );
   const initializedWorkers = new Set();
   for (const event of events) {
@@ -688,7 +707,12 @@ export function runControls(root, preloader = defaultPreload) {
       const capture = inspectCapture(root, mode);
       if (capture.output.includes('sitemap-canary-')) throw fault('control-failed');
       const has = (kind) => capture.events.some((event) => event.kind === kind);
-      if (!has('request-created') || !has('request-socket') || !has('socket-open') || !has('process-ready')) {
+      if (
+        !has('request-created') ||
+        !has('request-socket') ||
+        !has('socket-open') ||
+        !has('process-ready')
+      ) {
         throw fault('wiring-failed');
       }
       if (

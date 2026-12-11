@@ -173,20 +173,22 @@ async function workerInitialization() {
       { flag: 'wx' },
     );
     if (!process.env.npm_execpath) throw new Error('Run synthetic workers through pnpm');
-    const result = spawnSync(process.execPath, [
-      process.env.npm_execpath, 'exec', 'playwright', 'test', '--config', config,
-    ], {
-      env: {
-        ...process.env,
-        CI: '1',
-        SITEMAP_EVIDENCE: '1',
-        SITEMAP_EVIDENCE_SCOPE: 'suite',
-        E2E_PORT: String(ready.port),
-        NODE_OPTIONS: `--import=${pathToFileURL(mutant).href}`,
+    const result = spawnSync(
+      process.execPath,
+      [process.env.npm_execpath, 'exec', 'playwright', 'test', '--config', config],
+      {
+        env: {
+          ...process.env,
+          CI: '1',
+          SITEMAP_EVIDENCE: '1',
+          SITEMAP_EVIDENCE_SCOPE: 'suite',
+          E2E_PORT: String(ready.port),
+          NODE_OPTIONS: `--import=${pathToFileURL(mutant).href}`,
+        },
+        maxBuffer: 64 * 1024,
+        timeout: 20_000,
       },
-      maxBuffer: 64 * 1024,
-      timeout: 20_000,
-    });
+    );
     if (result.error || result.signal || result.status !== 0 || !existsSync(claim)) {
       throw new Error('Synthetic two-worker execution did not pass');
     }

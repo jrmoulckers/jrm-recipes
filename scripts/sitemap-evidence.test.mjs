@@ -121,10 +121,9 @@ describe('bounded sitemap evidence', () => {
     const first = encodeSlotRecord(initial);
     const second = encodeSlotRecord(later, initial);
     expect(decodeSlot(Buffer.concat([first, second]))).toEqual([initial, later]);
-    expect(decodeSlot(Buffer.from(`${JSON.stringify(initial)}\n${JSON.stringify(later)}\n`))).toEqual([
-      initial,
-      later,
-    ]);
+    expect(
+      decodeSlot(Buffer.from(`${JSON.stringify(initial)}\n${JSON.stringify(later)}\n`)),
+    ).toEqual([initial, later]);
     const corrupted = JSON.parse(second.toString('utf8'));
     corrupted.push('sitemap-canary-extra-field');
     expect(() =>
@@ -206,6 +205,97 @@ describe('bounded sitemap evidence', () => {
     });
   }, 20_000);
 
+  it('retains the same 2252-record lifecycle replay that the record-quota-only 2048 mutant truncates', () => {
+    temporary((root) => {
+      temporary((oldRoot) => {
+        const source = readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8');
+        const anchor = '  records: 4096,';
+        expect(source.split(anchor)).toHaveLength(2);
+        const mutant = join(resolve(root, '..'), `${basename(root)}-quota-mutant.mjs`);
+        writeFileSync(mutant, source.replace(anchor, '  records: 2048,'), { flag: 'wx' });
+        const code = `import * as actual from ${JSON.stringify(pathToFileURL(resolve('scripts/sitemap-evidence.mjs')).href)};
+          import * as old from ${JSON.stringify(pathToFileURL(mutant).href)};
+          import assert from 'node:assert/strict';
+          import { readFileSync, readdirSync } from 'node:fs';
+          import { join } from 'node:path';
+          const replay = (api, root) => {
+            const writer = api.createWriter(root, 'suite');
+            let sequence = 0;
+            const emit = (kind, fields) => {
+              sequence++;
+              writer.append(kind, fields, false, {
+                monoNs: String(900000000000000000n + BigInt(sequence)),
+                wallMs: 1700000000000 + sequence,
+              });
+            };
+            emit('process-start', { node: process.versions.node.split('.').map(Number) });
+            for (let socketId = 1; socketId <= 750; socketId++) {
+              emit('socket-open', { socketId, side: 'server', family: 'ipv4',
+                servicePort: 3000, clientPort: 20000 + socketId });
+              emit('socket-end', { socketId });
+              emit('socket-close', { socketId, hadError: false });
+            }
+            emit('process-exit', { exitCode: 0 });
+            writer.close();
+            let state = 'complete';
+            try { api.inspectCapture(root, 'suite'); } catch (error) {
+              assert.equal(error.evidenceCode, 'truncated');
+              assert.equal(error.hitLimit, 'records');
+              state = 'truncated';
+            }
+            const names = readdirSync(root);
+            assert.deepEqual(names, ['slot-0.ndjson']);
+            const buffer = readFileSync(join(root, names[0]));
+            return { state, rows: api.decodeSlot(buffer), bytes: buffer.length };
+          };
+          const full = replay(actual, ${JSON.stringify(root)});
+          const prefix = replay(old, ${JSON.stringify(oldRoot)});
+          assert.equal(full.state, 'complete');
+          assert.equal(prefix.state, 'truncated');
+          assert.equal(full.rows.length, 2252);
+          assert.equal(prefix.rows.length, 2048);
+          assert.deepEqual(prefix.rows.slice(0, -1), full.rows.slice(0, 2047));
+          assert.deepEqual(prefix.rows.at(-1), {
+            ...prefix.rows.at(-1), kind: 'capture-fault', fault: 'truncated', hitLimit: 'records',
+          });
+          const ids = Array.from({ length: 750 }, (_, index) => index + 1);
+          assert.deepEqual(full.rows.filter(row => row.kind === 'socket-open').map(row => row.socketId), ids);
+          assert.deepEqual(full.rows.filter(row => row.kind === 'socket-close').map(row => row.socketId), ids);
+          const live = new Set();
+          let peak = 0;
+          for (const row of full.rows) {
+            if (row.kind === 'socket-open') live.add(row.socketId);
+            if (row.kind === 'socket-close') live.delete(row.socketId);
+            peak = Math.max(peak, live.size);
+          }
+          assert.equal(live.size, 0);
+          assert.equal(peak, 1);
+          console.log(JSON.stringify({ records: full.rows.length, oldRecords: prefix.rows.length,
+            bytes: full.bytes, oldBytes: prefix.bytes, peakSocketRecords: peak, samePrefix: true }));`;
+        try {
+          const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+            encoding: 'utf8',
+            maxBuffer: limits.metadata,
+            timeout: 20_000,
+            env: { ...process.env, SITEMAP_EVIDENCE: '0' },
+          });
+          expect(result.error).toBeUndefined();
+          expect(result.signal).toBeNull();
+          expect(result.status).toBe(0);
+          const proof = JSON.parse(result.stdout);
+          expect(proof.records).toBe(2252);
+          expect(proof.oldRecords).toBe(2048);
+          expect(proof.samePrefix).toBe(true);
+          expect(proof.peakSocketRecords).toBeLessThanOrEqual(limits.sockets);
+          expect(proof.bytes).toBeLessThan(limits.bytes - 1024);
+          expect(proof.oldBytes).toBeLessThan(limits.bytes - 1024);
+        } finally {
+          unlinkSync(mutant);
+        }
+      });
+    });
+  }, 20_000);
+
   it('refuses one actual uninitialized worker alongside a valid worker and server', () => {
     temporary((root) => {
       expect(execute(root, false, preload, 'worker-init').requests).toBe(2);
@@ -265,7 +355,10 @@ describe('bounded sitemap evidence', () => {
       const source = readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8');
       const frame = "const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..');";
       expect(source.split(frame)).toHaveLength(2);
-      const baseline = source.replace(frame, `const repository = ${JSON.stringify(process.cwd())};`);
+      const baseline = source.replace(
+        frame,
+        `const repository = ${JSON.stringify(process.cwd())};`,
+      );
       const guard = /missing\.length\s*\|\|\s*/g;
       expect([...baseline.matchAll(guard)]).toHaveLength(1);
       const file = join(resolve(root, '..'), `${basename(root)}-retain.mjs`);
@@ -429,14 +522,17 @@ describe('bounded sitemap evidence', () => {
   it('bounds actual bytes/records and refuses an exhausted process-slot population', () => {
     temporary((root) => {
       const writer = createWriter(root, 'suite');
-      writer.append('process-start', { node: [24, 22, 3] });
+      writer.append('process-start', { node: [24, 22, 3] }, false, { monoNs: '0', wallMs: 0 });
       for (let index = 0; index < limits.records + 1; index++)
-        writer.append('request-created', { requestId: index });
+        writer.append('request-created', { requestId: index }, false, {
+          monoNs: String(index + 1),
+          wallMs: index + 1,
+        });
       writer.close();
       const path = join(root, readdirSync(root)[0]);
       expect(statSync(path).size).toBeLessThanOrEqual(limits.bytes);
       const lines = decodeSlot(readFileSync(path));
-      expect(lines.length).toBeLessThanOrEqual(limits.records);
+      expect(lines).toHaveLength(limits.records);
       expect(lines.at(-1)).toMatchObject({ kind: 'capture-fault', fault: 'truncated' });
       expect(lines.at(-1).hitLimit).toBe('records');
       const { hitLimit, ...legacy } = lines.at(-1);
@@ -465,7 +561,11 @@ describe('bounded sitemap evidence', () => {
       const path = join(root, readdirSync(root)[0]);
       const rows = decodeSlot(readFileSync(path));
       expect(rows.length).toBeLessThan(limits.records);
-      expect(rows.at(-1)).toMatchObject({ kind: 'capture-fault', fault: 'truncated', hitLimit: 'bytes' });
+      expect(rows.at(-1)).toMatchObject({
+        kind: 'capture-fault',
+        fault: 'truncated',
+        hitLimit: 'bytes',
+      });
       expect(statSync(path).size).toBeLessThanOrEqual(limits.bytes);
       expect(refusal(() => inspectCapture(root, 'suite'))).toBe('truncated');
     });
