@@ -5,7 +5,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { writeSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createContext, Script } from 'node:vm';
 import { createRequire } from 'node:module';
@@ -18,6 +18,7 @@ import {
   fail,
   limits,
   line,
+  metadataBytes,
   metadataRead,
   metadataWrite,
   readBounded,
@@ -50,6 +51,73 @@ const strings = (node) => visit(node, ts.isStringLiteralLike).map((n) => n.text)
 const property = (n, name) => ts.isPropertyAccessExpression(n) && n.name.text === name;
 const identifier = (n, name) => ts.isIdentifier(n) && n.text === name;
 const unsupported = () => fail('unsupported');
+const stages = new Set([
+  'input',
+  'artifact-binding',
+  'runtime-admission',
+  'table-discovery',
+  'table-owner',
+  'native-identity',
+  'guard-binding',
+  'lookup-binding',
+  'dependency-signature',
+  'dependency-closure',
+  'registration',
+  'runtime-bootstrap',
+  'table-registration',
+  'observer-export',
+  'fold',
+  'operation',
+  'child-execution',
+  'verification',
+  'metadata',
+]);
+const faultStages = new WeakMap();
+
+export function atStage(stage, operation) {
+  if (!stages.has(stage)) fail('schema');
+  try {
+    return operation();
+  } catch (error) {
+    if (error && typeof error === 'object' && !faultStages.has(error)) {
+      faultStages.set(error, {
+        stage,
+        reason: error instanceof EvidenceFault
+          ? error.code === 'unsupported' ? 'shape_refused' : 'evidence_refused'
+          : 'unexpected_error',
+      });
+    }
+    throw error;
+  }
+}
+
+export function refusalRecord(error) {
+  const detail = error && typeof error === 'object' ? faultStages.get(error) : undefined;
+  return {
+    v: 1,
+    event: 'recipe_create_probe_refusal',
+    stage: detail?.stage ?? 'input',
+    reason: detail?.reason ?? (error instanceof EvidenceFault ? 'evidence_refused' : 'unexpected_error'),
+  };
+}
+
+function reportFailure(error) {
+  const bytes = line(refusalRecord(error));
+  let written = false;
+  try {
+    written = bytes.length <= limits.line && writeSync(2, bytes) === bytes.length;
+  } catch {
+    written = false;
+  }
+  if (!written) console.error('recipe-create-probe:diagnostic-write-failed');
+  console.error(
+    error instanceof EvidenceFault
+      ? error.message
+      : error instanceof Error && error.message === 'compiled-runtime-declaration-refused'
+        ? 'compiled-runtime-declaration-refused'
+        : 'recipe-create-probe:unsupported',
+  );
+}
 
 function parse(file) {
   const ast = ts.createSourceFile(
@@ -118,6 +186,7 @@ function numeric(n) {
 }
 function moduleProperties(table) {
   if (!ts.isObjectLiteralExpression(table) || !table.properties.length) unsupported();
+  const seen = new Set();
   return [...table.properties].map((entry) => {
     if (
       !ts.isPropertyAssignment(entry) ||
@@ -126,6 +195,8 @@ function moduleProperties(table) {
       !ts.isBlock(entry.initializer.body)
     )
       unsupported();
+    if (seen.has(entry.name.text)) unsupported();
+    seen.add(entry.name.text);
     return { id: entry.name.text, node: entry.initializer };
   });
 }
@@ -507,23 +578,129 @@ function functions(factory) {
   return found;
 }
 
-export function resolveBinding(build) {
+export function nativeIdentity(node) {
+  if (
+    (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) ||
+    node.modifiers?.length || node.asteriskToken || node.name ||
+    node.parameters.length < 1 || node.parameters.length > 3 ||
+    !ts.isBlock(node.body)
+  ) return;
+  const names = new Set();
+  for (const parameter of node.parameters) {
+    if (
+      !ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken ||
+      parameter.questionToken || parameter.modifiers?.length ||
+      parameter.name.text === 'require' || names.has(parameter.name.text)
+    ) return;
+    names.add(parameter.name.text);
+  }
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (
+      (ts.isFunctionExpression(parent) || ts.isFunctionDeclaration(parent) || ts.isArrowFunction(parent)) &&
+      (parent.name?.text === 'require' || parent.parameters.some((p) => identifier(p.name, 'require')))
+    ) return;
+    if (
+      (ts.isBlock(parent) || ts.isSourceFile(parent)) &&
+      parent.statements.some((statement) =>
+        (ts.isFunctionDeclaration(statement) && identifier(statement.name, 'require')) ||
+        (ts.isVariableStatement(statement) &&
+          statement.declarationList.declarations.some((d) => identifier(d.name, 'require'))))
+    ) return;
+  }
+  const statements = [...node.body.statements];
+  while (statements.length && ts.isExpressionStatement(statements[0]) &&
+    ts.isStringLiteral(statements[0].expression) && statements[0].expression.text === 'use strict')
+    statements.shift();
+  if (statements.length !== 1 || !ts.isExpressionStatement(statements[0])) return;
+  const expression = statements[0].expression;
+  if (
+    !assignment(expression) || !property(expression.left, 'exports') ||
+    expression.left.questionDotToken ||
+    !identifier(expression.left.expression, node.parameters[0].name.text) ||
+    !ts.isCallExpression(expression.right) || expression.right.questionDotToken ||
+    !identifier(expression.right.expression, 'require') || expression.right.arguments.length !== 1 ||
+    !ts.isStringLiteral(expression.right.arguments[0]) ||
+    !natives.has(expression.right.arguments[0].text)
+  ) return;
+  return expression.right.arguments[0].text;
+}
+
+function originalRuntime(build) {
   const runtimeFiles = build.files.filter((f) => /(?:^|\/)webpack-runtime\.js$/.test(f.relative));
   if (runtimeFiles.length !== 1) unsupported();
   runtimeShape(runtimeFiles[0]);
+  return runtimeFiles[0];
+}
+
+function moduleTables(build, runtime) {
   const tables = [];
   for (const file of build.files) {
-    if (file === runtimeFiles[0]) continue;
+    if (file === runtime) continue;
     // Not every page need be evaluated. Only a needed table must be admissible.
     const ast = parse(file);
     const objects = visit(
       ast,
       (n) => assignment(n) && property(n.left, 'modules') && ts.isObjectLiteralExpression(n.right),
     );
+    if (objects.length > 1) unsupported();
     for (const object of objects) {
-      for (const entry of moduleProperties(object.right)) tables.push({ ...entry, file });
+      for (const entry of moduleProperties(object.right)) tables.push({ ...entry, file, ast });
     }
   }
+  return tables;
+}
+
+function factoryOwner(candidate, runtime) {
+  const references = visit(candidate.ast, (n) =>
+    ts.isCallExpression(n) && identifier(n.expression, 'require') &&
+    n.arguments.length === 1 && ts.isStringLiteral(n.arguments[0]) &&
+    /(?:^|\/)webpack-runtime\.js$/.test(n.arguments[0].text));
+  if (references.length === 1) {
+    if (resolve(dirname(candidate.file.path), references[0].arguments[0].text) !== runtime.path)
+      unsupported();
+    return;
+  }
+  if (
+    references.length !== 0 ||
+    dirname(candidate.file.path) !== join(dirname(runtime.path), 'chunks') ||
+    !/^\d+\.js$/.test(basename(candidate.file.path)) ||
+    registration(candidate.file).runtime
+  ) unsupported();
+}
+
+export function selectOriginalFactory(candidates, runtime) {
+  if (!candidates.length) return atStage('dependency-closure', unsupported);
+  for (const candidate of candidates)
+    atStage('table-owner', () => factoryOwner(candidate, runtime));
+  const signature = (candidate) =>
+    candidate.file.bytes.subarray(
+      Buffer.byteLength(candidate.file.bytes.toString('utf8').slice(0, candidate.node.getStart()), 'utf8'),
+      Buffer.byteLength(candidate.file.bytes.toString('utf8').slice(0, candidate.node.end), 'utf8'),
+    );
+  const requests = candidates.map(({ node }) => nativeIdentity(node));
+  const request = requests.find((value) => value !== undefined);
+  if (request !== undefined) {
+    atStage('native-identity', () => {
+      if (requests.some((value) => value !== request)) unsupported();
+    });
+  } else {
+    atStage('dependency-signature', () => {
+      if (candidates.some((candidate) => !signature(candidate).equals(signature(candidates[0]))))
+        unsupported();
+    });
+  }
+  // Select an original, never a reconstructed native factory or normalized body.
+  return candidates.find((candidate) =>
+    dirname(candidate.file.path) === join(dirname(runtime.path), 'chunks')) ?? candidates[0];
+}
+
+export function resolveBinding(build) {
+  const runtime = atStage('runtime-admission', () => originalRuntime(build));
+  const tables = atStage('table-discovery', () => moduleTables(build, runtime));
+  return atStage('guard-binding', () => privateBinding(runtime, tables));
+}
+
+function privateBinding(runtime, tables) {
   const guards = tables.filter(
     ({ node }) =>
       ['recipe_create_ci_phase', 'recipe_create_ci_capture'].every((s) =>
@@ -532,7 +709,7 @@ export function resolveBinding(build) {
       (strings(node).includes('__heirloomCreateCiV2') ||
         visit(node, (n) => property(n, '__heirloomCreateCiV2')).length > 0),
   );
-  if (guards.length !== 1) unsupported();
+  if (guards.length !== 1) return atStage('guard-binding', unsupported);
   const guard = guards[0];
   if (
     guard.node.parameters.length !== 3 ||
@@ -602,7 +779,7 @@ export function resolveBinding(build) {
           identifier(n.arguments[0].expression, 'process'),
       ).length === 1,
   );
-  if (lookups.length !== 1) unsupported();
+  if (lookups.length !== 1) return atStage('lookup-binding', unsupported);
   const lookupName = [...fns].find(([, fn]) => fn === lookups[0])?.[0];
   const spans = [];
   for (const name of publicNames) {
@@ -617,29 +794,18 @@ export function resolveBinding(build) {
           n.arguments[0].text === name,
       ),
     );
-    if (matches.length !== 1) unsupported();
+    if (matches.length !== 1) return atStage('lookup-binding', unsupported);
     spans.push({ start: matches[0].getStart(), end: matches[0].end, name });
   }
   const chosen = new Map();
   const closure = new Map();
   function include(id) {
     if (closure.has(id)) return;
-    const candidates = tables.filter((t) => t.id === id);
-    if (!candidates.length) unsupported();
-    const signature = (candidate) =>
-      candidate.file.bytes.subarray(
-        Buffer.byteLength(
-          candidate.file.bytes.toString('utf8').slice(0, candidate.node.getStart()),
-          'utf8',
-        ),
-        Buffer.byteLength(
-          candidate.file.bytes.toString('utf8').slice(0, candidate.node.end),
-          'utf8',
-        ),
-      );
-    if (candidates.some((t) => !signature(t).equals(signature(candidates[0])))) unsupported();
-    const entry = candidates.find((t) => !t.file.relative.startsWith('app/')) ?? candidates[0];
-    const wrapper = registration(entry.file);
+    const entry = selectOriginalFactory(tables.filter((t) => t.id === id), runtime);
+    const wrapper = atStage('registration', () => registration(entry.file));
+    if (wrapper.runtime &&
+      resolve(dirname(entry.file.path), wrapper.runtime) !== runtime.path)
+      return atStage('table-owner', unsupported);
     chosen.set(entry.file.path, wrapper);
     closure.set(id, entry);
     const parameters = entry.node.parameters;
@@ -660,27 +826,15 @@ export function resolveBinding(build) {
           !natives.has(call.arguments[0].text)
         )
           unsupported();
-        const statements = [...entry.node.body.statements].filter(
-          (n) => !ts.isExpressionStatement(n) || !ts.isStringLiteral(n.expression),
-        );
-        if (
-          statements.length !== 1 ||
-          !ts.isExpressionStatement(statements[0]) ||
-          !assignment(statements[0].expression) ||
-          statements[0].expression.right !== call ||
-          !property(statements[0].expression.left, 'exports') ||
-          !parameters[0] ||
-          !ts.isIdentifier(parameters[0].name) ||
-          !identifier(statements[0].expression.left.expression, parameters[0].name.text)
-        )
-          unsupported();
+        if (nativeIdentity(entry.node) !== call.arguments[0].text)
+          return atStage('native-identity', unsupported);
       }
     }
   }
-  include(guard.id);
+  atStage('dependency-closure', () => include(guard.id));
   if (!chosen.size || !closure.size) unsupported();
   return {
-    runtime: runtimeFiles[0],
+    runtime,
     guard,
     observer: observer.exported,
     async: !!observer.fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword),
@@ -703,7 +857,7 @@ export function foldedBytes(binding) {
   return result;
 }
 
-export function instantiate(build, binding, mutant, root = repository) {
+function registerRuntime(build, binding, mutant, root) {
   const files = new Map(build.files.map((file) => [file.path, file]));
   const runtimePath = resolve(binding.runtime.path);
   const inside = relative(join(root, '.next'), runtimePath);
@@ -716,7 +870,7 @@ export function instantiate(build, binding, mutant, root = repository) {
     !readBounded(root, runtimePath, limits.member).equals(binding.runtime.bytes)
   )
     unsupported();
-  const profile = runtimeShape(binding.runtime);
+  const profile = atStage('runtime-admission', () => runtimeShape(binding.runtime));
   const url = Object.freeze({ pathToFileURL: nativeRequire('node:url').pathToFileURL });
   const cache = new Map();
   let runtime;
@@ -776,7 +930,7 @@ export function instantiate(build, binding, mutant, root = repository) {
     else fn(loadedModule, loadedModule.exports, require);
     return loadedModule.exports;
   }
-  runtime = evaluate(binding.runtime);
+  runtime = atStage('runtime-bootstrap', () => evaluate(binding.runtime));
   if (
     typeof runtime !== 'function' ||
     typeof runtime.C !== 'function' ||
@@ -801,7 +955,7 @@ export function instantiate(build, binding, mutant, root = repository) {
         !wrapper.modules.every(({ id }) => typeof table.modules[id] === 'function')
       )
         unsupported();
-      runtime.C(table);
+      Reflect.apply(runtime.C, runtime, [table]);
       registrations++;
     }
   }
@@ -810,9 +964,50 @@ export function instantiate(build, binding, mutant, root = repository) {
     !binding.closure.every((id) => typeof runtime.m?.[id] === 'function')
   )
     unsupported();
-  const observer = runtime(Number(binding.guard.id))[binding.observer];
-  if (typeof observer !== 'function') unsupported();
+  return { runtime, registrations };
+}
+
+export function instantiate(build, binding, mutant, root = repository) {
+  const { runtime, registrations } = atStage('table-registration', () =>
+    registerRuntime(build, binding, mutant, root));
+  const observer = atStage('observer-export', () => {
+    const value = runtime(Number(binding.guard.id))[binding.observer];
+    if (typeof value !== 'function') unsupported();
+    return value;
+  });
   return { observer, registrations };
+}
+
+export function bootstrapOnly(build, root = repository) {
+  const runtime = atStage('runtime-admission', () => originalRuntime(build));
+  const tables = atStage('table-discovery', () => moduleTables(build, runtime));
+  const nativeIds = new Set(tables.filter(({ node }) => nativeIdentity(node) !== undefined)
+    .map(({ id }) => id));
+  for (const id of nativeIds)
+    selectOriginalFactory(tables.filter((entry) => entry.id === id), runtime);
+  const selected = tables.find(({ file }) =>
+    dirname(file.path) === join(dirname(runtime.path), 'chunks') &&
+    /^\d+\.js$/.test(basename(file.path)));
+  if (!selected) return atStage('registration', unsupported);
+  const wrapper = atStage('registration', () => registration(selected.file));
+  if (wrapper.runtime) return atStage('registration', unsupported);
+  const loaded = atStage('table-registration', () => registerRuntime(build, {
+    runtime,
+    wrappers: [wrapper],
+    closure: wrapper.modules.map(({ id }) => id),
+  }, undefined, root));
+  return {
+    v: 1,
+    event: 'recipe_create_bootstrap_compatibility',
+    state: 'compatible',
+    scope: 'bootstrap_only',
+    runtime: runtime.hash,
+    table: selected.file.hash,
+    registrations: loaded.registrations,
+    nativeCohorts: nativeIds.size,
+    factoriesExecuted: 0,
+    backend: 'not_applicable',
+  };
 }
 
 async function operationProof(observer, asyncBaseline) {
@@ -851,9 +1046,11 @@ async function child(name, root) {
   const mutant = readBounded(root, join(runDirectory(root), 'fold-mutant.js'), limits.member);
   if (!mutant.equals(foldedBytes(binding))) fail('compiled_integrity');
   const intact = instantiate(build, binding, undefined, root);
-  await operationProof(intact.observer, binding.async);
+  await operationProof(intact.observer, binding.async).catch((error) =>
+    atStage('operation', () => { throw error; }));
   const folded = instantiate(build, binding, mutant, root);
-  await operationProof(folded.observer, binding.async);
+  await operationProof(folded.observer, binding.async).catch((error) =>
+    atStage('operation', () => { throw error; }));
   const result = line({
     v: 1,
     case: name,
@@ -989,10 +1186,18 @@ export function verifyChild(name, result) {
 }
 
 export function probe(root = repository) {
-  const state = metadataRead(root, 'applicability.json');
-  const build = scanBuild(root);
-  const actual = applicability(root, build);
-  if (!sameApplicability(state, actual)) fail('artifact_mismatch');
+  const { state, build, actual } = atStage('artifact-binding', () => {
+    const state = metadataRead(root, 'applicability.json');
+    const build = scanBuild(root);
+    const actual = applicability(root, build);
+    if (!sameApplicability(state, actual)) fail('artifact_mismatch');
+    return { state, build, actual };
+  });
+  const compatibility = line(bootstrapOnly(build, root));
+  if (compatibility.length > limits.line ||
+    metadataBytes(root) + compatibility.length > limits.metadata ||
+    writeSync(1, compatibility) !== compatibility.length)
+    fail('capture_failed');
   if (!state.present) {
     console.log('feature_absent compiled_not_applicable');
     return;
@@ -1004,11 +1209,11 @@ export function probe(root = repository) {
   )
     fail('compiled_integrity');
   const binding = resolveBinding(build);
-  const mutant = foldedBytes(binding);
+  const mutant = atStage('fold', () => foldedBytes(binding));
   writeOwned(root, join(runDirectory(root), 'fold-mutant.js'), mutant, limits.member);
   const controls = [];
   for (const name of cases) {
-    const result = spawnSync(
+    const result = atStage('child-execution', () => spawnSync(
       process.execPath,
       [fileURLToPath(import.meta.url), '--child', name, root],
       {
@@ -1019,8 +1224,8 @@ export function probe(root = repository) {
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       },
-    );
-    controls.push(verifyChild(name, result));
+    ));
+    controls.push(atStage('verification', () => verifyChild(name, result)));
   }
   if (controls.length !== 5 || controls.filter((r) => r.foldedCounterfactualRejected).length !== 4)
     fail('compiled_integrity');
@@ -1050,11 +1255,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [mode, name, root] = process.argv.slice(2);
   if (mode === '--child') {
     child(name, resolve(root)).catch((error) => {
-      const bytes = Buffer.from(
-        error instanceof EvidenceFault ? `${error.message}\n` : 'recipe-create-probe:unsupported\n',
-        'utf8',
-      );
-      writeSync(2, bytes);
+      reportFailure(error);
       process.exitCode = 1;
     });
   } else {
@@ -1062,13 +1263,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       if (name || root) fail('schema');
       probe(mode ? resolve(mode) : repository);
     } catch (error) {
-      console.error(
-        error instanceof EvidenceFault
-          ? error.message
-          : error.message === 'compiled-runtime-declaration-refused'
-            ? error.message
-            : 'recipe-create-probe:unsupported',
-      );
+      reportFailure(error);
       process.exitCode = 1;
     }
   }

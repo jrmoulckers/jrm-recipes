@@ -29,15 +29,21 @@ import {
   metadataWrite,
   receipt,
   runDirectory,
+  scanBuild,
   selected,
   sourceState,
 } from './recipe-create-evidence.mjs';
 import {
   cases,
   childEnvironment,
+  atStage,
+  bootstrapOnly,
   instantiate,
+  nativeIdentity,
   registration,
+  refusalRecord,
   runtimeShape,
+  selectOriginalFactory,
   verifyChild,
 } from './recipe-create-compiled-probe.mjs';
 
@@ -71,6 +77,30 @@ const runtimeCacheFiles = [
   [`${manifestCachePath}.body`, '{"name":"synthetic PWA"}\n'],
   [`${manifestCachePath}.meta`, '{"status":200}\n'],
 ];
+// Independently authored runtime model; only the real CI build supplies the same-run canary.
+const runtimeModel = `(() => {
+  "use strict";
+  var prototype, table = {};
+  function dispatch(id) {
+    const record = { exports: {} };
+    dispatch.m[id](record, record.exports, dispatch);
+    return record.exports;
+  }
+  dispatch.m = table;
+  prototype = Object.getPrototypeOf ? item => Object.getPrototypeOf(item) : item => item.__proto__;
+  dispatch.n = prototype;
+  dispatch.f = {};
+  dispatch.f.require = () => { throw new Error("unexpected-chunk-startup"); };
+  dispatch.t = function(id) { return this(id); };
+  dispatch.nc = void 0;
+  dispatch.b = require("url").pathToFileURL(__dirname + "/./chunks/");
+  dispatch.C = function(chunk) {
+    if (this !== dispatch) throw new Error("original-C-original-receiver");
+    for (const id of Object.keys(chunk.modules)) dispatch.m[id] = chunk.modules[id];
+  };
+  dispatch.X = () => { throw new Error("original-startup-must-not-run"); };
+  module.exports = dispatch;
+})();`;
 function fixture(present = false) {
   const base = resolve('ci-artifact', 'recipe-create-controls');
   mkdirSync(base, { recursive: true });
@@ -123,6 +153,7 @@ const marker = 'recipe_create_ci_capture';
       ? "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{const marker='recipe_create_ci_phase';}};"
       : "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{}};",
   );
+  put(root, '.next/server/webpack-runtime.js', runtimeModel);
   put(root, '.next/BUILD_ID', 'control-build\n');
   return root;
 }
@@ -1122,30 +1153,6 @@ describe('named source counterfactuals through the installed adapter and real fi
 });
 
 describe('compiled probe boundary controls (not production bundle proof)', () => {
-  // Independently authored runtime model, not copied runtime/native factories.
-  const runtimeModel = `(() => {
-    "use strict";
-    var prototype, table = {};
-    function dispatch(id) {
-      const record = { exports: {} };
-      dispatch.m[id](record, record.exports, dispatch);
-      return record.exports;
-    }
-    dispatch.m = table;
-    prototype = Object.getPrototypeOf ? item => Object.getPrototypeOf(item) : item => item.__proto__;
-    dispatch.n = prototype;
-    dispatch.f = {};
-    dispatch.f.require = () => { throw new Error("unexpected-chunk-startup"); };
-    dispatch.t = function(id) { return this(id); };
-    dispatch.nc = void 0;
-    dispatch.b = require("url").pathToFileURL(__dirname + "/./chunks/");
-    dispatch.C = function(chunk) {
-      if (this !== dispatch) throw new Error("original-C-original-receiver");
-      for (const id of Object.keys(chunk.modules)) dispatch.m[id] = chunk.modules[id];
-    };
-    dispatch.X = () => { throw new Error("original-startup-must-not-run"); };
-    module.exports = dispatch;
-  })();`;
   const modelFactory = `(module, exports, runtime) => {
     if (typeof __dirname !== "undefined") throw new Error("entry-directory-exposure");
     module.exports = { observe: (input, operation) => {
@@ -1183,6 +1190,187 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       },
     };
   }
+
+  function nativeCandidates(root, definitions) {
+    return definitions.map((definition, index) => {
+      const name = `server/chunks/${91 + index}.js`;
+      const text = `"use strict";exports.id=${91 + index};exports.ids=[${91 + index}];exports.modules={7:${definition}};`;
+      put(root, `.next/${name}`, text);
+      const bytes = Buffer.from(text);
+      const file = { path: join(root, '.next', name), relative: name, bytes, hash: digest(bytes) };
+      const wrapper = registration(file);
+      return { ...wrapper.modules[0], file, ast: wrapper.ast };
+    });
+  }
+  const nativeRuntime = (root) =>
+    scanBuild(root).files.find(({ relative }) => relative === 'server/webpack-runtime.js');
+  const diagnostic = (result) => result.stderr.split('\n')
+    .filter((text) => text.startsWith('{'))
+    .map((text) => JSON.parse(text))
+    .find((record) => record.event === 'recipe_create_probe_refusal');
+
+  it('binds only closed original native exports across strict-directive spelling without rewriting them', () => {
+    const root = fixture();
+    const candidates = nativeCandidates(root, [
+      '(module) => { "use strict"; module.exports = require("node:async_hooks"); }',
+      '(record) => { record.exports = require("node:async_hooks"); }',
+    ]);
+    expect(candidates.map(({ node }) => nativeIdentity(node))).toEqual([
+      'node:async_hooks', 'node:async_hooks',
+    ]);
+    const selected = selectOriginalFactory(candidates, nativeRuntime(root));
+    expect(selected).toBe(candidates[0]);
+    for (const candidate of candidates)
+      expect(readFileSync(candidate.file.path)).toEqual(candidate.file.bytes);
+  });
+
+  it('refuses different, aliased, shadowed, effectful and mixed native-provider identities at a closed stage', () => {
+    for (const definition of [
+      '(m) => { m.exports = require("fs"); }',
+      '(m) => { m.exports = require("node:perf_hooks"); }',
+      '(m) => { sideEffect(); m.exports = require("node:fs"); }',
+      '(m) => { const alias = require; m.exports = alias("node:fs"); }',
+      '(m, require) => { m.exports = require("node:fs"); }',
+      '(m = {}) => { m.exports = require("node:fs"); }',
+      '(...m) => { m.exports = require("node:fs"); }',
+      '({exports}) => { exports = require("node:fs"); }',
+      'async (m) => { m.exports = require("node:fs"); }',
+      'function* (m) { m.exports = require("node:fs"); }',
+      '(m) => { m.exports = require("node:fs").readFile; }',
+      '(m) => { m.exports = require(request); }',
+      '(m) => { "other directive"; m.exports = require("node:fs"); }',
+      '(m) => { return require("node:fs"); }',
+      '(m) => { m.exports = 1; }',
+      '(m) => { m.exports = require("url"); }',
+    ]) {
+      const root = fixture();
+      const candidates = nativeCandidates(root, [
+        '(m) => { "use strict"; m.exports = require("node:fs"); }',
+        definition,
+      ]);
+      let refusal;
+      try { selectOriginalFactory(candidates, nativeRuntime(root)); }
+      catch (error) { refusal = error; }
+      expect(refusal?.code).toBe('unsupported');
+      expect(refusalRecord(refusal)).toEqual({
+        v: 1, event: 'recipe_create_probe_refusal', stage: 'native-identity', reason: 'shape_refused',
+      });
+    }
+  });
+
+  it('retains exact bytes for non-native factories and refuses cross-runtime native owners', () => {
+    const root = fixture();
+    const candidates = nativeCandidates(root, [
+      '(m) => { m.exports = 1; }',
+      '(m) => { "use strict"; m.exports = 1; }',
+    ]);
+    let refusal;
+    try { selectOriginalFactory(candidates, nativeRuntime(root)); }
+    catch (error) { refusal = error; }
+    expect(refusalRecord(refusal).stage).toBe('dependency-signature');
+    expect(refusal?.code).toBe('unsupported');
+    const model = runtimeFixture(runtimeModel, '(m)=>{m.exports=require("node:fs")}');
+    const foreign = {
+      ...model.binding.wrappers[0].modules[0],
+      ast: model.binding.wrappers[0].ast,
+      file: { ...model.binding.guard.file,
+        bytes: Buffer.from(model.binding.guard.file.bytes.toString().replace(
+          './webpack-runtime.js', './other/webpack-runtime.js')),
+      },
+    };
+    foreign.ast = registration(foreign.file).ast;
+    foreign.node = registration(foreign.file).modules[0].node;
+    expect(() => selectOriginalFactory([foreign], model.binding.runtime)).toThrow('unsupported');
+  });
+
+  it('runs the shared bootstrap-only canary through real absent-source CLI dispatch without a factory invocation', () => {
+    const root = fixture();
+    put(root, '.next/server/chunks/1.js',
+      '"use strict";exports.id=1;exports.ids=[1];exports.modules={1:()=>{throw new Error("factory-must-not-run")}};');
+    nativeCandidates(root, [
+      '(m)=>{"use strict";m.exports=require("node:fs")}',
+      '(m)=>{m.exports=require("node:fs")}',
+    ]);
+    expect(execute(script, ['prepare', root]).status).toBe(0);
+    const result = execute(compiled, [root]);
+    expect(result.status, result.stderr).toBe(0);
+    const record = result.stdout.split('\n').filter((text) => text.startsWith('{'))
+      .map((text) => JSON.parse(text))
+      .find((value) => value.event === 'recipe_create_bootstrap_compatibility');
+    expect(record).toMatchObject({
+      state: 'compatible', scope: 'bootstrap_only', registrations: 1,
+      nativeCohorts: 1, factoriesExecuted: 0, backend: 'not_applicable',
+    });
+    expect(result.stdout).toContain('feature_absent compiled_not_applicable');
+  }, 30_000);
+
+  it('reports known-bad bootstrap and native-cohort stages through the same absent-source CLI', () => {
+    const runtimeRoot = fixture();
+    put(runtimeRoot, '.next/server/webpack-runtime.js',
+      runtimeModel.replace('dispatch.nc = void 0;', 'dispatch.nc = void sideEffect();'));
+    expect(execute(script, ['prepare', runtimeRoot]).status).toBe(0);
+    const runtimeResult = execute(compiled, [runtimeRoot]);
+    expectRefusal(runtimeResult, 'unsupported');
+    expect(diagnostic(runtimeResult)).toMatchObject({
+      stage: 'runtime-admission', reason: 'shape_refused',
+    });
+    const nativeRoot = fixture();
+    nativeCandidates(nativeRoot, [
+      '(m)=>{m.exports=require("node:fs")}',
+      '(m)=>{m.exports=require("node:perf_hooks")}',
+    ]);
+    expect(execute(script, ['prepare', nativeRoot]).status).toBe(0);
+    const nativeResult = execute(compiled, [nativeRoot]);
+    expectRefusal(nativeResult, 'unsupported');
+    expect(diagnostic(nativeResult)).toMatchObject({
+      stage: 'native-identity', reason: 'shape_refused',
+    });
+    let unknown;
+    try { atStage('runtime-bootstrap', () => { throw new Error('must-not-emit-model-details'); }); }
+    catch (error) { unknown = error; }
+    expect(refusalRecord(unknown)).toEqual({
+      v: 1, event: 'recipe_create_probe_refusal', stage: 'runtime-bootstrap', reason: 'unexpected_error',
+    });
+    expect(JSON.stringify(refusalRecord(unknown))).not.toContain('must-not-emit-model-details');
+  }, 30_000);
+
+  it('kills the old raw-signature comparison at the named strict/plain native-cohort assertion', () => {
+    const root = fixture();
+    nativeCandidates(root, [
+      '(m)=>{"use strict";m.exports=require("node:fs")}',
+      '(m)=>{m.exports=require("node:fs")}',
+    ]);
+    expect(execute(script, ['prepare', root]).status).toBe(0);
+    const source = readFileSync(compiled, 'utf8');
+    const anchor = 'if (request !== undefined)';
+    expect(source.split(anchor)).toHaveLength(2);
+    const mutant = source.replace(anchor, 'if (false)')
+      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    expect(mutant).not.toBe(source);
+    const mutantPath = join(root, 'old-raw-signature.mjs');
+    put(root, 'old-raw-signature.mjs', mutant);
+    const driver = join(root, 'native-cohort-control.mjs');
+    put(root, 'native-cohort-control.mjs', `
+      import assert from 'node:assert/strict';
+      const { probe } = await import(process.argv[2]);
+      assert.doesNotThrow(() => probe(process.argv[3]), 'native-cohort-accepts-original-directives');
+      console.log('native-cohort-accepts-original-directives:passed');
+    `);
+    const positive = execute(driver, [pathToFileURL(compiled).href, root]);
+    expect(positive.status, positive.stderr).toBe(0);
+    expect(positive.stdout).toContain('native-cohort-accepts-original-directives:passed');
+    const negative = execute(driver, [pathToFileURL(mutantPath).href, root]);
+    expect(negative.status).toBe(1);
+    expect(negative.stderr).toContain('native-cohort-accepts-original-directives');
+    expect(negative.stderr).toContain('recipe-create-evidence:unsupported');
+    console.info(JSON.stringify({
+      event: 'recipe_create_native_identity_control',
+      scope: 'independently_constructed_model',
+      assertion: 'native-cohort-accepts-original-directives',
+      intact: 'passed', oldRawSignature: 'named_assertion_rejected',
+      productionBundleCredit: false,
+    }));
+  }, 30_000);
 
   it('loads the actual bootstrap shapes with original C receiver and denied entry startup (model only)', () => {
     const model = runtimeFixture();
