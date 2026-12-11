@@ -1214,10 +1214,12 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     const loaded = instantiate(model.build, model.binding, undefined, model.root);
     expect(loaded.observer({}, () => 'synthetic-result')).toBe('synthetic-result');
     const shadowed = nested.replace(anchor, `var dispatch = {}; ${anchor}`);
-    expect(() => runtimeShape({
-      path: 'synthetic-shadowed-runtime.js',
-      bytes: Buffer.from(shadowed),
-    })).toThrow('unsupported');
+    expect(() =>
+      runtimeShape({
+        path: 'synthetic-shadowed-runtime.js',
+        bytes: Buffer.from(shadowed),
+      }),
+    ).toThrow('unsupported');
   });
 
   it('statically denies native-value, deep, alias and repeated-base writes without executing them', () => {
@@ -1231,9 +1233,13 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       'dispatch.constructor.prototype.toString = () => "changed";',
       'dispatch.f.constructor.prototype.toString = () => "changed";',
     ]) {
-      const source = runtimeModel.replace('module.exports = dispatch;', `${payload} module.exports = dispatch;`);
-      expect(() => runtimeShape({ path: 'synthetic-forbidden-write.js', bytes: Buffer.from(source) }))
-        .toThrow('unsupported');
+      const source = runtimeModel.replace(
+        'module.exports = dispatch;',
+        `${payload} module.exports = dispatch;`,
+      );
+      expect(() =>
+        runtimeShape({ path: 'synthetic-forbidden-write.js', bytes: Buffer.from(source) }),
+      ).toThrow('unsupported');
     }
   });
 
@@ -1355,13 +1361,17 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       while (ts.isPropertyAccessExpression(node)) node = node.expression;
       return ts.isIdentifier(node) && locals.has(node.text);
     })(target.expression);`;
-    const mutant = source.replace(anchor, legacy)
+    const mutant = source
+      .replace(anchor, legacy)
       .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
     expect(mutant).not.toBe(source);
     const mutantPath = join(model.root, 'old-local-chain-profile.mjs');
     put(model.root, 'old-local-chain-profile.mjs', mutant);
     const driver = join(model.root, 'native-write-admission-control.mjs');
-    put(model.root, 'native-write-admission-control.mjs', `
+    put(
+      model.root,
+      'native-write-admission-control.mjs',
+      `
       import assert from 'node:assert/strict';
       import { readFileSync } from 'node:fs';
       const { runtimeShape } = await import(process.argv[2]);
@@ -1369,21 +1379,24 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
         path: process.argv[3], bytes: readFileSync(process.argv[3])
       }), /recipe-create-evidence:unsupported/, 'runtime-profile-denies-host-value-write');
       console.log('runtime-profile-denies-host-value-write:passed');
-    `);
+    `,
+    );
     const positive = execute(driver, [pathToFileURL(compiled).href, model.binding.runtime.path]);
     expect(positive.status, positive.stderr).toBe(0);
     expect(positive.stdout).toContain('runtime-profile-denies-host-value-write:passed');
     const negative = execute(driver, [pathToFileURL(mutantPath).href, model.binding.runtime.path]);
     expect(negative.status).toBe(1);
     expect(negative.stderr).toContain('runtime-profile-denies-host-value-write');
-    console.info(JSON.stringify({
-      event: 'recipe_create_native_write_control',
-      scope: 'static_admission_model_only',
-      assertion: 'runtime-profile-denies-host-value-write',
-      intact: 'passed',
-      oldLocalChains: 'named_assertion_rejected',
-      forbiddenPayloadExecuted: false,
-    }));
+    console.info(
+      JSON.stringify({
+        event: 'recipe_create_native_write_control',
+        scope: 'static_admission_model_only',
+        assertion: 'runtime-profile-denies-host-value-write',
+        intact: 'passed',
+        oldLocalChains: 'named_assertion_rejected',
+        forbiddenPayloadExecuted: false,
+      }),
+    );
   }, 30_000);
 
   it('admits only original registration shapes, denying extra top-level work', () => {

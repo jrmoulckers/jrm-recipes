@@ -441,15 +441,13 @@ export function runtimeShape(file) {
     return [...list].every((n) => {
       if (ts.isFunctionDeclaration(n)) return true;
       if (ts.isVariableStatement(n))
-        return [...n.declarationList.declarations].every(
-          (d) => {
-            if (!ts.isIdentifier(d.name)) return false;
-            if (!d.initializer) return true;
-            if (!safe(d.initializer, locals, owner)) return false;
-            locals.get(d.name.text).kind = valueKind(d.initializer, locals);
-            return true;
-          },
-        );
+        return [...n.declarationList.declarations].every((d) => {
+          if (!ts.isIdentifier(d.name)) return false;
+          if (!d.initializer) return true;
+          if (!safe(d.initializer, locals, owner)) return false;
+          locals.get(d.name.text).kind = valueKind(d.initializer, locals);
+          return true;
+        });
       if (ts.isExpressionStatement(n)) return safe(n.expression, locals, owner);
       return false;
     });
@@ -460,8 +458,10 @@ export function runtimeShape(file) {
     if (
       n.text === runtime.name &&
       n !== runtime.declaration &&
-      (ts.isVariableDeclaration(n.parent) || ts.isParameter(n.parent) ||
-        ts.isFunctionDeclaration(n.parent) || ts.isFunctionExpression(n.parent)) &&
+      (ts.isVariableDeclaration(n.parent) ||
+        ts.isParameter(n.parent) ||
+        ts.isFunctionDeclaration(n.parent) ||
+        ts.isFunctionExpression(n.parent)) &&
       n.parent.name === n
     )
       unsupported();
