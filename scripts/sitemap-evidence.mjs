@@ -28,7 +28,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { threadId } from 'node:worker_threads';
@@ -65,7 +65,9 @@ const faults = [
   'target-unverified',
   'wiring-failed',
   'control-failed',
+  'lifecycle-mismatch',
 ];
+const limitNames = [...Object.keys(limits), 'pending'];
 const integer = (value) => Number.isSafeInteger(value) && value >= 0;
 const nullable = (test) => (value) => value === null || test(value);
 const port = (value) => integer(value) && value > 0 && value <= 65535;
@@ -118,22 +120,29 @@ const shapes = {
   'response-close': { ...request, complete: (value) => typeof value === 'boolean' },
   'server-request': { ...request, ...socket, sitemapOrdinal: integer },
   'server-response': { ...request, statusCode: port },
-  'capture-fault': { fault: (value) => faults.includes(value) },
+  'capture-fault': {
+    fault: (value) => faults.includes(value),
+    hitLimit: nullable((value) => limitNames.includes(value)),
+  },
 };
 
 class EvidenceFault extends Error {
-  constructor(code) {
+  constructor(code, hitLimit) {
     super('Sitemap evidence fault');
     this.evidenceCode = faults.includes(code) ? code : 'capture-failed';
+    this.hitLimit = limitNames.includes(hitLimit) ? hitLimit : null;
   }
 }
 
-export function fault(code) {
-  return new EvidenceFault(code);
+export function fault(code, hitLimit = null) {
+  return new EvidenceFault(code, hitLimit);
 }
 
 export function validateEvent(event) {
   if (!event || !Object.hasOwn(shapes, event.kind)) throw fault('invalid');
+  if (event.kind === 'capture-fault' && !Object.hasOwn(event, 'hitLimit')) {
+    event = { ...event, hitLimit: null };
+  }
   const shape = { ...common, kind: (value) => value === event.kind, ...shapes[event.kind] };
   if (
     Object.keys(event).length !== Object.keys(shape).length ||
@@ -230,7 +239,7 @@ export function createWriter(directory, scope) {
     } catch (error) {
       if (error.code !== 'EEXIST') throw fault('capture-failed');
     }
-    throw fault('truncated');
+    throw fault('truncated', 'slots');
   }
   let bytes = 0;
   let records = 0;
@@ -256,7 +265,7 @@ export function createWriter(directory, scope) {
       !terminal &&
       (records >= limits.records - 1 || bytes + buffer.length > limits.bytes - 1024)
     ) {
-      fail('truncated');
+      fail('truncated', records >= limits.records - 1 ? 'records' : 'bytes');
       return;
     }
     if (bytes + buffer.length > limits.bytes || records >= limits.records) throw fault('truncated');
@@ -269,11 +278,11 @@ export function createWriter(directory, scope) {
     bytes += buffer.length;
     records++;
   }
-  function fail(reason) {
+  function fail(reason, hitLimit = null) {
     if (failed) return;
     failed = true;
     try {
-      append('capture-fault', { fault: reason }, true);
+      append('capture-fault', { fault: reason, hitLimit }, true);
     } catch {
       try {
         writeFileSync(
@@ -305,22 +314,23 @@ const processKey = (event) => `${event.pid}:${event.threadId}`;
 export function inspectCapture(directory, scope) {
   if (!scopes.includes(scope)) throw fault('invalid');
   const names = readdirSync(directory);
-  if (names.includes('overflow')) throw fault('truncated');
+  if (names.includes('overflow')) throw fault('truncated', 'slots');
   if (names.some((name) => !/^(slot-\d+\.ndjson|fault-\d+\.json|controls\.json)$/.test(name))) {
     throw fault('invalid');
   }
-  const slots = names.filter((name) => /^slot-\d+\.ndjson$/.test(name));
+  const slots = names.filter((name) => /^slot-\d+\.ndjson$/.test(name)).sort();
   if (!slots.length) throw fault('missing');
-  if (slots.length > limits.slots) throw fault('truncated');
+  if (slots.length > limits.slots) throw fault('truncated', 'slots');
   const all = [];
   const identities = new Set();
+  const slotPopulations = [];
   let bytes = 0;
   const markers = names.filter((name) => /^fault-\d+\.json$/.test(name));
-  if (markers.length > limits.slots) throw fault('truncated');
+  if (markers.length > limits.slots) throw fault('truncated', 'metadata');
   const metadataBytes = names
     .filter((name) => name === 'controls.json' || /^fault-\d+\.json$/.test(name))
     .reduce((total, name) => total + lstatSync(join(directory, name)).size, 0);
-  if (metadataBytes > limits.metadata) throw fault('truncated');
+  if (metadataBytes > limits.metadata) throw fault('truncated', 'metadata');
   for (const name of markers) {
     let marker;
     try {
@@ -367,6 +377,14 @@ export function inspectCapture(directory, scope) {
       throw fault('invalid');
     }
     identities.add(processKey(rows[0]));
+    slotPopulations.push({
+      pid: rows[0].pid,
+      threadId: rows[0].threadId,
+      scope: rows[0].scope,
+      bytes: buffer.length,
+      records: rows.length,
+      hitLimit: rows.find((event) => event.kind === 'capture-fault')?.hitLimit ?? null,
+    });
     all.push(...rows);
   }
   const events = all.filter((event) => event.scope === scope);
@@ -378,13 +396,27 @@ export function inspectCapture(directory, scope) {
     events.filter((event) => event.kind === 'request-socket').map(requestKey),
   );
   const servers = new Set();
-  const endFor = (opened) =>
-    events.find(
-      (event) =>
-        (event.kind === 'socket-close' && socketKey(event) === socketKey(opened)) ||
-        (event.kind === 'process-exit' && event.pid === opened.pid) ||
-        (event.kind === 'child-exit' && event.childPid === opened.pid),
+  const earliest = (rows) =>
+    rows.reduce(
+      (chosen, event) =>
+        !chosen || BigInt(event.monoNs) < BigInt(chosen.monoNs) ? event : chosen,
+      undefined,
     );
+  const endFor = (opened) => {
+    const closed = earliest(
+      events.filter(
+        (event) => event.kind === 'socket-close' && socketKey(event) === socketKey(opened),
+      ),
+    );
+    if (closed) return closed;
+    return earliest(
+      events.filter(
+        (event) =>
+          (event.kind === 'process-exit' && processKey(event) === processKey(opened)) ||
+          (event.kind === 'child-exit' && event.childPid === opened.pid),
+      ),
+    );
+  };
   for (const client of clients) {
     const clientEnd = endFor(client);
     const candidates = opens.filter((server) => {
@@ -454,12 +486,13 @@ export function inspectCapture(directory, scope) {
   const output = Buffer.from(
     selected.map((event) => JSON.stringify(event)).join('\n') + (selected.length ? '\n' : ''),
   );
-  if (output.length > limits.selected) throw fault('truncated');
+  if (output.length > limits.selected) throw fault('truncated', 'selected');
   const capture = {
     events: selected,
     output,
     population: {
       slots: slots.length,
+      slotPopulations,
       transientBytes: bytes,
       metadataBytes,
       transientEvents: all.length,
@@ -474,19 +507,21 @@ export function inspectCapture(directory, scope) {
     },
   };
   if (failed) {
-    const error = fault(failed.fault);
+    const error = fault(failed.fault, failed.hitLimit);
     error.capture = capture;
     throw error;
   }
   return capture;
 }
 
-function runProbe(mode, enabled, root) {
+const defaultPreload = join(repository, 'scripts', 'sitemap-evidence-preload.mjs');
+
+function runProbe(mode, enabled, root, preloader) {
   const result = spawnSync(
     process.execPath,
     [
       '--import',
-      pathToFileURL(join(repository, 'scripts', 'sitemap-evidence-preload.mjs')).href,
+      pathToFileURL(preloader).href,
       join(repository, 'scripts', 'sitemap-evidence-probe.mjs'),
       mode,
     ],
@@ -528,7 +563,10 @@ function runProbe(mode, enabled, root) {
   return outcome;
 }
 
-export function runControls(root) {
+export function runControls(root, preloader = defaultPreload) {
+  if (preloader !== defaultPreload && !preloader.startsWith(join(repository, 'ci-artifact') + sep)) {
+    throw fault('invalid');
+  }
   const results = Object.fromEntries(scenarios.map((name) => [name, 'not-run']));
   let controlFault = null;
   const persist = (flag = 'w') =>
@@ -540,8 +578,8 @@ export function runControls(root) {
   persist('wx');
   for (const mode of scenarios) {
     try {
-      const off = runProbe(mode, false, root);
-      const on = runProbe(mode, true, root);
+      const off = runProbe(mode, false, root, preloader);
+      const on = runProbe(mode, true, root, preloader);
       if (JSON.stringify(off) !== JSON.stringify(on)) throw fault('control-failed');
       if (mode === 'unverified') {
         try {
@@ -596,6 +634,23 @@ export function runControls(root) {
       if (mode === 'unhandled' && (on.childExit !== 1 || !has('socket-error')))
         throw fault('control-failed');
       if (['process', 'signal'].includes(mode) && !has('child-exit')) throw fault('wiring-failed');
+      if (['process', 'signal'].includes(mode)) {
+        const servers = new Set(
+          capture.events.filter((event) => event.kind === 'listening').map((event) => event.pid),
+        );
+        const exits = capture.events.filter(
+          (event) => event.kind === 'child-exit' && servers.has(event.childPid),
+        );
+        const expectedCode = mode === 'process' ? 7 : null;
+        const expectedSignal = mode === 'signal' ? 'SIGTERM' : null;
+        if (
+          exits.length !== 1 ||
+          exits[0].exitCode !== expectedCode ||
+          exits[0].signal !== expectedSignal
+        ) {
+          throw fault('lifecycle-mismatch');
+        }
+      }
       results[mode] = 'passed';
       persist();
     } catch (error) {
@@ -686,6 +741,7 @@ export function retain(
     exitCode = 0;
   } catch (error) {
     summary.state = faults.includes(error.evidenceCode) ? error.evidenceCode : 'capture-failed';
+    summary.hitLimit = limitNames.includes(error.hitLimit) ? error.hitLimit : null;
     if (error instanceof EvidenceFault && error.capture) {
       summary.population = error.capture.population;
       output = error.capture.output;
@@ -714,7 +770,10 @@ export function main(mode) {
     console.log(`Sitemap evidence: ${scenarios.length} synthetic controls passed.`);
     return 0;
   }
-  if (mode === 'retain') return retain(root);
+  if (mode === 'retain') {
+    const destination = basename(root).startsWith('test-') ? join(root, 'published') : undefined;
+    return retain(root, destination);
+  }
   throw fault('invalid');
 }
 

@@ -10,11 +10,13 @@ import { notifyCaptureFailure } from './sitemap-evidence.mjs';
 
 const [mode, role] = process.argv.slice(2);
 const canary = 'sitemap-canary-';
+const serverOnly = ['server-cap', 'server-finish', 'server-close'].includes(mode);
 let ownedChild;
 const ownedConnections = [];
 
 async function serve() {
   let requests = 0;
+  const abortSockets = new WeakSet();
   const raw = ['no-arrival', 'unhandled', 'socket-cap', 'request-cap'].includes(mode);
   const server = raw
     ? createTcpServer((socket) => {
@@ -35,6 +37,18 @@ async function serve() {
       })
     : createServer((incoming, response) => {
         requests++;
+        if (mode === 'server-cap' && requests > 1) {
+          if (requests === 258) process.send({ received: 257 });
+          return;
+        }
+        if (mode === 'server-close' && requests <= 512) {
+          if (!abortSockets.has(incoming.socket)) {
+            abortSockets.add(incoming.socket);
+            incoming.socket.once('close', () => process.send({ drained: 256 }));
+          }
+          if (requests % 256 === 0) process.send({ received: 256 });
+          return;
+        }
         if (mode === 'reset') {
           incoming.socket.resetAndDestroy();
           return;
@@ -102,6 +116,7 @@ async function probe() {
   }
   const child = fork(fileURLToPath(import.meta.url), [mode, 'server'], {
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    env: serverOnly ? { ...process.env, SITEMAP_EVIDENCE: '1' } : process.env,
   });
   ownedChild = child;
   let diagnosticBytes = 0;
@@ -115,6 +130,54 @@ async function probe() {
   const [ready] = await once(child, 'message');
   if (!Number.isInteger(ready.port)) throw new Error('Synthetic server did not announce a port');
   process.env.E2E_PORT = String(ready.port);
+  if (serverOnly) {
+    const plainGet = () =>
+      new Promise((fulfill, reject) => {
+        get(`http://127.0.0.1:${ready.port}/sitemap.xml`, (response) => {
+          response.resume();
+          response.once('end', () => {
+            if (response.statusCode !== 200) reject(new Error('Synthetic server response failed'));
+            else fulfill();
+          });
+        }).once('error', reject);
+      });
+    if (mode === 'server-finish') {
+      for (let index = 0; index < 257; index++) await plainGet();
+    } else {
+      if (mode === 'server-cap') await plainGet();
+      const rounds = mode === 'server-close' ? 2 : 1;
+      for (let round = 0; round < rounds; round++) {
+        const connection = createConnection({ host: '127.0.0.1', port: ready.port });
+        ownedConnections.push(connection);
+        await once(connection, 'connect');
+        const received = once(child, 'message');
+        const count = mode === 'server-cap' ? 257 : 256;
+        connection.write('GET /sitemap.xml HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(count));
+        const [acknowledgement] = await received;
+        if (acknowledgement.received !== count) {
+          throw new Error('Synthetic server outstanding population was not received');
+        }
+        if (mode === 'server-close') {
+          const drained = once(child, 'message');
+          connection.destroy();
+          const [acknowledgement] = await drained;
+          if (acknowledgement.drained !== 256) {
+            throw new Error('Synthetic aborted-response population was not closed');
+          }
+        } else {
+          connection.destroy();
+        }
+      }
+      if (mode === 'server-close') {
+        await plainGet();
+      }
+    }
+    const report = once(child, 'message');
+    child.send('finish');
+    const [message] = await report;
+    const [childExit, childSignal] = await exited;
+    return { statusCode: 200, errorCode: null, requests: message.requests, childExit, childSignal };
+  }
   if (['socket-cap', 'request-cap'].includes(mode)) {
     let unexpectedError = false;
     const accepted = once(child, 'message');

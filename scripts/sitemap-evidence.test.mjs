@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   mkdtempSync,
   chmodSync,
@@ -10,7 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
@@ -78,6 +79,72 @@ function execute(root, enabled, imported = preload, mode = 'normal') {
 }
 
 describe('bounded sitemap evidence', () => {
+  it('bounds server-only outstanding responses and releases finished and aborted responses', () => {
+    for (const mode of ['server-cap', 'server-finish', 'server-close']) {
+      temporary((root) => {
+        const outcome = execute(root, false, preload, mode);
+        const events = readdirSync(root).flatMap((name) =>
+          readFileSync(join(root, name), 'utf8')
+            .trimEnd()
+            .split('\n')
+            .map((line) => JSON.parse(line)),
+        );
+        expect(events.some((event) => event.kind === 'request-created')).toBe(false);
+        expect(events.filter((event) => event.kind === 'socket-open').length).toBeLessThanOrEqual(3);
+        expect(events.length).toBeLessThan(limits.records);
+        for (const name of readdirSync(root)) {
+          expect(statSync(join(root, name)).size).toBeLessThan(limits.bytes - 1024);
+        }
+        if (mode === 'server-cap') {
+          expect(outcome.requests).toBe(258);
+          expect(refusal(() => inspectCapture(root, 'normal'), mode)).toBe('truncated');
+          expect(
+            events.find((event) => event.kind === 'capture-fault')?.hitLimit,
+          ).toBe('requests');
+        } else {
+          const expected = mode === 'server-close' ? 513 : 257;
+          expect(outcome.requests).toBe(expected);
+          expect(outcome.statusCode).toBe(200);
+          expect(events.filter((event) => event.kind === 'server-request')).toHaveLength(expected);
+          expect(events.some((event) => event.kind === 'capture-fault')).toBe(false);
+          inspectCapture(root, 'normal');
+        }
+      });
+    }
+  }, 60_000);
+
+  it('isolates removal of the server request cap without changing the client guard', () => {
+    temporary((root) => {
+      const source = readFileSync(preload, 'utf8').replace(
+        "'./sitemap-evidence.mjs'",
+        JSON.stringify(pathToFileURL(resolve('scripts/sitemap-evidence.mjs')).href),
+      );
+      const start = source.indexOf("channel('http.server.request.start'");
+      const end = source.indexOf("channel('http.server.response.finish'", start);
+      expect(start).toBeGreaterThan(0);
+      expect(end).toBeGreaterThan(start);
+      const rule = "if (activeRequests >= limits.requests) throw fault('truncated', 'requests');";
+      const block = source.slice(start, end);
+      expect(block.split(rule)).toHaveLength(2);
+      const mutated = source.slice(0, start) + block.replace(rule, '') + source.slice(end);
+      expect(mutated.slice(0, start)).toBe(source.slice(0, start));
+      expect(mutated.slice(0, start)).toContain(rule);
+      const file = join(resolve(root, '..'), `${basename(root)}-server-mutant.mjs`);
+      writeFileSync(file, mutated, { flag: 'wx' });
+      try {
+        expect(execute(root, false, file, 'server-cap').requests).toBe(258);
+        inspectCapture(root, 'normal');
+        const events = readdirSync(root).flatMap((name) =>
+          readFileSync(join(root, name), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line)),
+        );
+        expect(events.filter((event) => event.kind === 'server-request')).toHaveLength(258);
+        expect(events.some((event) => event.kind === 'capture-fault')).toBe(false);
+      } finally {
+        unlinkSync(file);
+      }
+    });
+  }, 20_000);
+
   it('proves real API transport normal/reset/reuse/non-arrival/lifetime/error/privacy controls', () => {
     temporary((root) => {
       const controls = runControls(root);
@@ -163,6 +230,11 @@ describe('bounded sitemap evidence', () => {
       const lines = readFileSync(path, 'utf8').trimEnd().split('\n').map(JSON.parse);
       expect(lines.length).toBeLessThanOrEqual(limits.records);
       expect(lines.at(-1)).toMatchObject({ kind: 'capture-fault', fault: 'truncated' });
+      expect(lines.at(-1).hitLimit).toBe('bytes');
+      const { hitLimit, ...legacy } = lines.at(-1);
+      expect(hitLimit).toBe('bytes');
+      expect(validateEvent(legacy).hitLimit).toBeNull();
+      expect(() => validateEvent({ ...legacy, hitLimit: 'sitemap-canary-limit' })).toThrow();
       expect(refusal(() => inspectCapture(root, 'suite'))).toBe('truncated');
     });
     temporary((root) => {
@@ -287,7 +359,25 @@ describe('bounded sitemap evidence', () => {
         }),
       );
       const destination = join(root, 'published');
-      expect(retain(root, destination)).toBe(1);
+      const result = spawnSync(
+        process.execPath,
+        [resolve('scripts/sitemap-evidence.mjs'), 'retain'],
+        {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            SITEMAP_EVIDENCE: '0',
+            SITEMAP_EVIDENCE_ROOT: relative(process.cwd(), root),
+          },
+          encoding: 'utf8',
+          maxBuffer: limits.metadata,
+          timeout: 20_000,
+        },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.signal).toBeNull();
+      expect(result.status).toBe(1);
+      expect(result.stdout.includes('Sitemap evidence: invalid;')).toBe(true);
       const summary = readFileSync(join(destination, 'summary.json'), 'utf8');
       expect(JSON.parse(summary).state).toBe('invalid');
       expect(summary.includes('sitemap-canary-')).toBe(false);
@@ -316,4 +406,147 @@ describe('bounded sitemap evidence', () => {
       expect(refusal(() => inspectCapture(root, 'suite'))).toBe('invalid');
     });
   });
+
+  it('uses the real socket close before a later parent exit across slots and reused ports', () => {
+    temporary((root) => {
+      const make = (pid, rows) =>
+        rows.map(([kind, time, fields], index) => ({
+          schema: 1,
+          scope: 'suite',
+          pid,
+          ppid: 1,
+          threadId: 0,
+          workerIndex: pid === 30 ? 0 : null,
+          sequence: index + 1,
+          monoNs: String(time),
+          wallMs: time,
+          kind,
+          ...fields,
+        }));
+      const open = (socketId, side) => ({
+        socketId,
+        side,
+        family: 'ipv4',
+        servicePort: 3000,
+        clientPort: 20000,
+      });
+      const slots = [
+        make(10, [
+          ['process-start', 1, { node: [24, 22, 3] }],
+          ['child-exit', 1000, { childPid: 20, exitCode: 0, signal: null }],
+        ]),
+        make(20, [
+          ['process-start', 1, { node: [24, 22, 3] }],
+          ['socket-open', 10, open(1, 'server')],
+          ['socket-close', 20, { socketId: 1, hadError: false }],
+          ['socket-open', 110, open(2, 'server')],
+          ['server-request', 130, { requestId: 2, socketId: 2, sitemapOrdinal: 1 }],
+          ['socket-close', 160, { socketId: 2, hadError: false }],
+          ['process-exit', 900, { exitCode: 0 }],
+        ]),
+        make(30, [
+          ['process-start', 1, { node: [24, 22, 3] }],
+          ['socket-open', 100, open(1, 'client')],
+          ['request-created', 115, { requestId: 1 }],
+          ['request-socket', 120, { requestId: 1, socketId: 1, sitemapOrdinal: 1, reusedSocket: false }],
+          ['request-close', 150, { requestId: 1 }],
+          ['socket-close', 170, { socketId: 1, hadError: false }],
+        ]),
+      ];
+      slots.forEach((rows, index) =>
+        writeFileSync(
+          join(root, `slot-${index}.ndjson`),
+          rows.map((event) => JSON.stringify(event)).join('\n') + '\n',
+        ),
+      );
+      const capture = inspectCapture(root, 'suite');
+      expect(capture.population.correlatedServerSockets).toBe(1);
+      expect(capture.population.serverArrivals).toBe(1);
+      const serverSockets = capture.events.filter(
+        (event) => event.kind === 'socket-open' && event.side === 'server',
+      );
+      expect(serverSockets.map((event) => event.socketId)).toEqual([2]);
+      const source = readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8');
+      const start = source.indexOf('  const endFor = (opened) =>');
+      const end = source.indexOf('  for (const client of clients)', start);
+      expect(start).toBeGreaterThan(0);
+      expect(end).toBeGreaterThan(start);
+      const legacy = `  const endFor = (opened) => events.find(event =>
+        (event.kind === 'socket-close' && socketKey(event) === socketKey(opened)) ||
+        (event.kind === 'process-exit' && event.pid === opened.pid) ||
+        (event.kind === 'child-exit' && event.childPid === opened.pid));
+`;
+      const good = join(resolve(root, '..'), `${basename(root)}-core.mjs`);
+      const bad = join(resolve(root, '..'), `${basename(root)}-core-mutant.mjs`);
+      const compare = (file) => {
+        const code = `import { inspectCapture } from ${JSON.stringify(pathToFileURL(file).href)};
+          import { createHash } from 'node:crypto';
+          const value = inspectCapture(${JSON.stringify(root)}, 'suite');
+          console.log(JSON.stringify({ sockets: value.population.correlatedServerSockets,
+            arrivals: value.population.serverArrivals, clients: value.population.clientRequests,
+            digest: createHash('sha256').update(value.output).digest('hex') }));`;
+        const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+          encoding: 'utf8',
+          maxBuffer: limits.metadata,
+          timeout: 20_000,
+          env: { ...process.env, SITEMAP_EVIDENCE: '0' },
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.signal).toBeNull();
+        expect(result.status).toBe(0);
+        return JSON.parse(result.stdout);
+      };
+      writeFileSync(good, source, { flag: 'wx' });
+      writeFileSync(bad, source.slice(0, start) + legacy + source.slice(end), { flag: 'wx' });
+      try {
+        const baseline = compare(good);
+        expect(baseline.sockets).toBe(1);
+        expect(baseline.arrivals).toBe(1);
+        expect(baseline.clients).toBe(1);
+        expect(baseline.digest).toBe(createHash('sha256').update(capture.output).digest('hex'));
+        const mutant = compare(bad);
+        expect(mutant.clients).toBe(1);
+        expect(mutant.sockets).toBe(0);
+        expect(mutant.arrivals).toBe(0);
+        expect(mutant.digest).not.toBe(baseline.digest);
+      } finally {
+        unlinkSync(good);
+        unlinkSync(bad);
+      }
+    });
+  });
+
+  it('rejects zeroed exit-7 and erased SIGTERM recordings through real transport controls', () => {
+    const cases = [
+      ['process', '          exitCode,', '          exitCode: 0,'],
+      [
+        'signal',
+        "signal === null || ['SIGINT', 'SIGTERM', 'SIGKILL'].includes(signal) ? signal : 'other'",
+        'null',
+      ],
+    ];
+    for (const [mode, anchor, replacement] of cases) {
+      temporary((root) => {
+        const source = readFileSync(preload, 'utf8');
+        expect(source.split(anchor)).toHaveLength(2);
+        const mutant = source
+          .replace(
+            "'./sitemap-evidence.mjs'",
+            JSON.stringify(pathToFileURL(resolve('scripts/sitemap-evidence.mjs')).href),
+          )
+          .replace(anchor, replacement);
+        expect(mutant).not.toBe(source);
+        const file = join(resolve(root, '..'), `${basename(root)}-mutant.mjs`);
+        writeFileSync(file, mutant, { flag: 'wx' });
+        try {
+          expect(refusal(() => runControls(root, file), mode)).toBe('lifecycle-mismatch');
+          const checkpoint = JSON.parse(readFileSync(join(root, 'controls.json'), 'utf8'));
+          expect(checkpoint.results[mode]).toBe('failed');
+          expect(checkpoint.fault).toBe('lifecycle-mismatch');
+        } finally {
+          unlinkSync(file);
+        }
+      });
+    }
+  }, 60_000);
 });

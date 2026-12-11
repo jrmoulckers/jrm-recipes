@@ -45,7 +45,7 @@ function install() {
       try {
         callback(...args);
       } catch (error) {
-        writer.fail(error.evidenceCode ?? 'capture-failed');
+        writer.fail(error.evidenceCode ?? 'capture-failed', error.hitLimit ?? null);
       }
     };
   const channel = (name, callback) =>
@@ -60,7 +60,7 @@ function install() {
               : name === 'net.server.socket'
                 ? ['socket']
                 : name === 'http.server.request.start'
-                  ? ['request', 'socket']
+                  ? ['request', 'response', 'socket']
                   : name.includes('response')
                     ? ['request', 'response']
                     : ['request'];
@@ -86,9 +86,9 @@ function install() {
       !Number.isInteger(socket.remotePort)
     )
       return null;
-    if (activeSockets >= limits.sockets) throw fault('truncated');
+    if (activeSockets >= limits.sockets) throw fault('truncated', 'sockets');
     activeSockets++;
-    const state = { socketId: ++nextSocket, ordinal: 0 };
+    const state = { socketId: ++nextSocket, ordinal: 0, pending: new Set() };
     sockets.set(socket, state);
     emit('socket-open', {
       socketId: state.socketId,
@@ -104,6 +104,7 @@ function install() {
     socket.once(
       'close',
       guard((hadError) => {
+        for (const release of state.pending) release();
         activeSockets--;
         emit('socket-close', { socketId: state.socketId, hadError });
       }),
@@ -144,14 +145,14 @@ function install() {
       !['localhost', '127.0.0.1', '::1', '[::1]'].includes(request.host)
     )
       return;
-    if (activeRequests >= limits.requests) throw fault('truncated');
+    if (activeRequests >= limits.requests) throw fault('truncated', 'requests');
     activeRequests++;
     const state = { requestId: ++nextRequest, eligibility: 'pending', pending: [] };
     requests.set(request, state);
     const record = (kind, fields = {}) => {
       if (state.eligibility === 'yes') emit(kind, { requestId: state.requestId, ...fields });
       else if (state.eligibility === 'pending') {
-        if (state.pending.length >= 16) throw fault('truncated');
+        if (state.pending.length >= 16) throw fault('truncated', 'pending');
         state.pending.push([kind, fields, clock()]);
       }
     };
@@ -221,12 +222,23 @@ function install() {
       ),
     );
   });
-  channel('http.server.request.start', ({ request, socket }) => {
+  channel('http.server.request.start', ({ request, response, socket }) => {
     if (request.method !== 'GET' || request.url !== '/sitemap.xml') return;
     const tracked = trackSocket(socket, 'server');
     if (!tracked) return;
-    const state = { requestId: ++nextRequest };
+    if (activeRequests >= limits.requests) throw fault('truncated', 'requests');
+    activeRequests++;
+    const state = { requestId: ++nextRequest, active: true };
+    state.release = () => {
+      if (!state.active) return;
+      state.active = false;
+      activeRequests--;
+      tracked.pending.delete(state.release);
+    };
+    tracked.pending.add(state.release);
     requests.set(request, state);
+    response.once('finish', guard(state.release));
+    response.once('close', guard(state.release));
     emit('server-request', {
       requestId: state.requestId,
       socketId: tracked.socketId,
@@ -235,11 +247,13 @@ function install() {
   });
   channel('http.server.response.finish', ({ request, response }) => {
     const state = requests.get(request);
-    if (state)
+    if (state) {
+      state.release();
       emit('server-response', { requestId: state.requestId, statusCode: response.statusCode });
+    }
   });
   channel('child_process', ({ process: child }) => {
-    if (activeChildren >= limits.children) throw fault('truncated');
+    if (activeChildren >= limits.children) throw fault('truncated', 'children');
     activeChildren++;
     child.once(
       'spawn',
