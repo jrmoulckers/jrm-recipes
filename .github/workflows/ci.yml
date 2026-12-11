@@ -270,7 +270,7 @@ jobs:
       registry-url: https://npm.pkg.github.com
       registry-scope: '@jrmoulckers'
       typecheck-command: pnpm typecheck
-      test-command: pnpm test:bug && pnpm copy:check
+      test-command: pnpm exec vitest run scripts/recipe-create-evidence.test.mjs scripts/workflow-policy.test.mjs && pnpm test:bug && pnpm copy:check
       build-command: pnpm ci:build
       build-env-json: '{"SKIP_ENV_VALIDATION":"1","NEXT_PUBLIC_APP_URL":"http://localhost:3000","NEXT_PUBLIC_DEV_AUTH_BYPASS":"1"}'
       artifact-name: next-build

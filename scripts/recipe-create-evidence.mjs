@@ -515,12 +515,13 @@ export class Capture {
       const end = newline === -1 ? text.length : newline + 1;
       const fragment = text.slice(offset, end);
       offset = end;
-      const match = /^(?:\[WebServer\] |\u001b\[2m\[WebServer\] \u001b\[22m)/.exec(fragment);
-      if (!match) {
+      const prefix = ['[WebServer] ', '\u001b[2m[WebServer] \u001b[22m']
+        .find((value) => fragment.startsWith(value));
+      if (prefix === undefined) {
         this.fault('framing');
         continue;
       }
-      const payload = fragment.slice(match[0].length);
+      const payload = fragment.slice(prefix.length);
       if (this.discarding) {
         if (payload.endsWith('\n')) this.discarding = false;
         continue;

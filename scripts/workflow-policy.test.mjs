@@ -102,6 +102,9 @@ function recipeCreateFindings(workflow, config) {
 describe('workflow integrity policy', () => {
   it('wires recipe-create availability without broadening build/unit/discovery environments', () => {
     expect(recipeCreateFindings(ci, playwright)).toEqual([]);
+    expect(ci).toContain(
+      'test-command: pnpm exec vitest run scripts/recipe-create-evidence.test.mjs scripts/workflow-policy.test.mjs && pnpm test:bug && pnpm copy:check',
+    );
     const job = jobBlocks(ci).find(({ name }) => name === 'e2e');
     const upload = job.body.slice(job.body.indexOf('- name: Upload Playwright report'));
     expect(upload).toContain('path: playwright-report');

@@ -342,8 +342,8 @@ function instantiate(build, binding, mutant) {
   }, { codeGeneration: { strings: false, wasm: false } });
   function evaluate(file, entry = false) {
     if (cache.has(file.path)) return cache.get(file.path).exports;
-    const module = { exports: {} };
-    cache.set(file.path, module);
+    const loadedModule = { exports: {} };
+    cache.set(file.path, loadedModule);
     const require = (request) => {
       if (natives.has(request)) return nativeRequire(request);
       const path = resolve(dirname(file.path), request);
@@ -363,8 +363,8 @@ function instantiate(build, binding, mutant) {
     const script = new Script(`(function(module,exports,require){\n${source.toString('utf8')}\n})`, { filename: file.path });
     const fn = script.runInContext(context, { timeout: 5000 });
     // The function is original whole-bundle text, not an extracted factory/guard.
-    fn(module, module.exports, require);
-    return module.exports;
+    fn(loadedModule, loadedModule.exports, require);
+    return loadedModule.exports;
   }
   runtime = evaluate(binding.runtime);
   if (typeof runtime !== 'function' || typeof runtime.C !== 'function' || typeof runtime.X !== 'function') unsupported();

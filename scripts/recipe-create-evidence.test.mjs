@@ -17,7 +17,6 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import RecipeCreateReporter from './recipe-create-reporter.mjs';
 import {
   applicability,
   conformanceSamples,
@@ -48,8 +47,11 @@ const V = 1234567890125;
 const project = { name: 'chromium', repeatEach: 1 };
 const require = createRequire(import.meta.url);
 const playwrightRequire = createRequire(require.resolve('@playwright/test/package.json'));
-const { Multiplexer } = require(join(dirname(playwrightRequire.resolve('playwright/package.json')), 'lib/reporters/multiplexer.js'));
-const { wrapReporterAsV2 } = require(join(dirname(playwrightRequire.resolve('playwright/package.json')), 'lib/reporters/reporterV2.js'));
+const { runnerReporters } = playwrightRequire('playwright/lib/runner');
+if (typeof runnerReporters?.createReporters !== 'function') {
+  throw new Error('unsupported-installed-configured-reporter-loader');
+}
+const reporterPath = resolve('scripts/recipe-create-reporter.mjs');
 const put = (root, path, value) => {
   const target = join(root, path);
   mkdirSync(dirname(target), { recursive: true });
@@ -120,10 +122,30 @@ function report(root, results) {
     tests: [{ projectName: 'chromium', results }],
   }] }] };
 }
-function configured(root, beforeBegin) {
-  const reporter = new RecipeCreateReporter({ root });
+async function loadConfigured(root) {
+  const wrapper = join(root, 'configured-reporter.cjs');
+  put(root, 'configured-reporter.cjs', `
+const { default: Reporter } = require(${JSON.stringify(reporterPath)});
+module.exports = class ObservedReporter extends Reporter {
+  static instances = [];
+  constructor(options) { super(options); ObservedReporter.instances.push(this); }
+};
+`);
+  const loaded = await runnerReporters.createReporters({
+    configDir: root,
+    config: { rootDir: root, tags: [], reporter: [[wrapper, { root }]] },
+  }, 'test');
+  const reporter = require(wrapper).instances[0];
+  expect(reporter, 'actual configured loader must construct the reporter').toBeDefined();
+  // The actual loader wraps the public reporter and prepends its stdio fallback.
+  expect(loaded).toHaveLength(2);
+  expect(loaded[0].printsToStdio?.() ?? true).toBe(true);
   reporters.push(reporter);
-  reporter.adapter = wrapReporterAsV2(reporter);
+  reporter.adapter = loaded[1];
+  return reporter;
+}
+async function configured(root, beforeBegin) {
+  const reporter = await loadConfigured(root);
   reporter.adapter.onConfigure({ projects: [project] });
   beforeBegin?.(reporter.adapter, reporter);
   reporter.adapter.onBegin({});
@@ -135,7 +157,7 @@ async function ready(n = T, records = [enabled, phase(n)], beforeFinish, beforeB
   metadataWrite(root, 'applicability.json', state);
   // Synthetic availability controls earn no authentic compiled/runtime credit.
   metadataWrite(root, 'compiled.json', { state: 'proved', artifact: state.artifact, cases });
-  const reporter = configured(root, beforeBegin);
+  const reporter = await configured(root, beforeBegin);
   for (const record of records) reporter.adapter.onStdErr(`[WebServer] ${line(record).toString('utf8')}`);
   beforeFinish?.(reporter.adapter, reporter, root);
   const a = attachment(receiptValue(n));
@@ -215,9 +237,8 @@ describe('recipe-create closed transport', () => {
     const state = applicability(root);
     metadataWrite(root, 'applicability.json', state);
     metadataWrite(root, 'compiled.json', { state: 'proved', artifact: state.artifact, cases });
-    const reporter = new RecipeCreateReporter({ root });
-    reporters.push(reporter);
-    const adapter = wrapReporterAsV2(reporter);
+    const reporter = await loadConfigured(root);
+    const adapter = reporter.adapter;
     adapter.onConfigure({ projects: [project] });
     adapter.onStdErr(`[WebServer] ${line(enabled)}`);
     await adapter.onEnd({ status: 'failed' });
@@ -243,10 +264,9 @@ describe('recipe-create closed transport', () => {
     expect(samples.some((v) => !decode(v))).toBe(true);
   });
 
-  it('preserves companion chunks/order through the actual installed Multiplexer', async () => {
+  it('preserves configured companion callbacks and chunks through the installed public adapters', async () => {
     const root = fixture(true);
-    const reporter = new RecipeCreateReporter({ root });
-    reporters.push(reporter);
+    const reporter = await loadConfigured(root);
     const record = line(phase()).toString('utf8');
     const chunks = [
       Buffer.from(`[WebServer] ${line(enabled)}`),
@@ -260,15 +280,14 @@ describe('recipe-create closed transport', () => {
     const before = [];
     const after = [];
     const expected = chunks.map((chunk) => Buffer.from(chunk));
-    const multiplexer = new Multiplexer([
-      { onStdErr: (chunk) => before.push(Buffer.from(chunk)), printsToStdio: () => false },
-      wrapReporterAsV2(reporter),
-      { onStdErr: (chunk) => after.push(Buffer.from(chunk)), printsToStdio: () => true },
-    ]);
-    multiplexer.onConfigure({ projects: [project] });
-    multiplexer.onBegin({});
-    for (const chunk of chunks) multiplexer.onStdErr(chunk);
-    await multiplexer.onEnd({ status: 'passed' });
+    reporter.adapter.onConfigure({ projects: [project] });
+    reporter.adapter.onBegin({});
+    for (const chunk of chunks) {
+      before.push(Buffer.from(chunk));
+      reporter.adapter.onStdErr(chunk);
+      after.push(Buffer.from(chunk));
+    }
+    await reporter.adapter.onEnd({ status: 'passed' });
     expect(before).toEqual(expected);
     expect(after).toEqual(expected);
     expect(chunks).toEqual(expected);
@@ -278,7 +297,27 @@ describe('recipe-create closed transport', () => {
     expect(reporter.printsToStdio()).toBe(false);
     expect(reporter.capture.faults.size).toBe(0);
     expect(reporter.capture.bytes).toBe(Buffer.concat(chunks.slice(0, 3)).length);
-    expect(multiplexer.printsToStdio()).toBe(true);
+  });
+
+  it('loads the configured reporter and stdio fallback through the real no-browser CLI runner', () => {
+    const root = fixture(true);
+    put(root, 'list-fixture.spec.mjs',
+      "import { test } from '@playwright/test'; test('reporter lifecycle fixture', () => {});");
+    const config = join(root, 'playwright.config.mjs');
+    put(root, 'playwright.config.mjs', `export default {
+      testDir: '.', testMatch: 'list-fixture.spec.mjs',
+      reporter: [[${JSON.stringify(reporterPath)}, {root: ${JSON.stringify(root)}}]],
+      projects: [{name:'chromium'}],
+    };`);
+    const cli = join(dirname(playwrightRequire.resolve('playwright/package.json')), 'cli.js');
+    const result = execute(cli, ['test', '--list', '--config', config]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('1 test in 1 file');
+    const control = readFileSync(join(runDirectory(root), 'control.ndjson'), 'utf8')
+      .trimEnd().split('\n').map((text) => JSON.parse(text));
+    expect(control.map((record) => record.kind)).toEqual(['begin', 'end']);
+    expect(control.every((record) => record.faults.length === 0)).toBe(true);
+    expect(control.at(-1).records).toBe(0);
   });
 
   it.each(['schema', 'framing', 'partial', 'late', 'truncated', 'sink'])('keeps %s sticky beside valid selected evidence', async (mode) => {
@@ -402,9 +441,9 @@ describe('recipe-create closed transport', () => {
     expect(() => receipt(Buffer.from(' '.repeat(limits.line) + bytes), 2, 0)).toThrow('receipt_integrity');
   });
 
-  it('refuses a ninth stream without allocating or retaining it', () => {
+  it('refuses a ninth stream without allocating or retaining it', async () => {
     const root = fixture(true);
-    const reporter = configured(root);
+    const reporter = await configured(root);
     for (let pid = 1; pid <= 9; pid++) {
       reporter.onStdErr(`[WebServer] ${line({ ...enabled, pid })}`);
     }
@@ -413,10 +452,10 @@ describe('recipe-create closed transport', () => {
     expect(reporter.capture.faults.has('truncated')).toBe(true);
   });
 
-  it('enforces accepted-record and physical framing-byte quotas independently', () => {
+  it('enforces accepted-record and physical framing-byte quotas independently', async () => {
     for (const fragmented of [false, true]) {
       const root = fixture(true);
-      const reporter = configured(root);
+      const reporter = await configured(root);
       let acceptedPhysical = 0;
       for (let index = 0; index <= limits.records; index++) {
         const text = line(phase(T, 1 + index % 4096, {
@@ -443,9 +482,9 @@ describe('recipe-create closed transport', () => {
     }
   }, 30_000);
 
-  it('counts framing/newlines against inbound and metadata caps without rolling loss', () => {
+  it('counts framing/newlines against inbound and metadata caps without rolling loss', async () => {
     const root = fixture(true);
-    const reporter = configured(root);
+    const reporter = await configured(root);
     const full = '[WebServer] ' + 'x'.repeat(limits.inbound - 13) + '\n';
     expect(Buffer.byteLength(full, 'utf8')).toBe(limits.inbound);
     reporter.onStdErr(full);
