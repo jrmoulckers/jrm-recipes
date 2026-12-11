@@ -34,7 +34,17 @@ function install() {
       writer.fail(error.evidenceCode ?? 'capture-failed');
     }
   };
-  const channel = (name, callback) => subscribe(name, guard(callback));
+  const channel = (name, callback) => subscribe(name, guard((message) => {
+    const required = name === 'child_process' ? ['process'] :
+      name.includes('listen') ? ['server'] :
+      name === 'net.server.socket' ? ['socket'] :
+      name === 'http.server.request.start' ? ['request', 'socket'] :
+      name.includes('response') ? ['request', 'response'] : ['request'];
+    if (!message || required.some((key) => !message[key] || typeof message[key] !== 'object')) {
+      throw fault('unsupported');
+    }
+    callback(message);
+  }));
   const addressFamily = (address) => {
     if (address === '127.0.0.1' || address === '::ffff:127.0.0.1') return 'ipv4';
     if (address === '::1') return 'ipv6';
@@ -84,6 +94,9 @@ function install() {
   });
   channel('net.server.socket', ({ socket }) => trackSocket(socket, 'server'));
   channel('http.client.request.created', ({ request }) => {
+    if (['method', 'path', 'protocol', 'host'].some((key) => typeof request[key] !== 'string')) {
+      throw fault('unsupported');
+    }
     if (request.method !== 'GET' || request.path !== '/sitemap.xml' ||
         request.protocol !== 'http:' ||
         !['localhost', '127.0.0.1', '::1', '[::1]'].includes(request.host)) return;

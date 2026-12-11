@@ -1,25 +1,29 @@
 import { fork } from 'node:child_process';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
-import { createServer as createTcpServer } from 'node:net';
+import { EventEmitter, once } from 'node:events';
+import { channel } from 'node:diagnostics_channel';
+import { createServer, get } from 'node:http';
+import { createConnection, createServer as createTcpServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { request } from '@playwright/test';
 
 const [mode, role] = process.argv.slice(2);
 const canary = 'sitemap-canary-';
 let ownedChild;
+const ownedConnections = [];
 
 async function serve() {
   let requests = 0;
-  const raw = ['no-arrival', 'unhandled'].includes(mode);
+  const raw = ['no-arrival', 'unhandled', 'socket-cap', 'request-cap'].includes(mode);
   const server = raw
     ? createTcpServer((socket) => {
         if (mode === 'unhandled') {
-          setImmediate(() => {
-            socket.removeAllListeners('error');
+          socket.once('data', () => {
+            if (socket.listenerCount('error') !== 0) {
+              throw new Error('Synthetic unhandled error acquired a consumer');
+            }
             socket.emit('error', new Error(`${canary}unhandled`));
           });
-        } else {
+        } else if (mode === 'no-arrival') {
           socket.once('data', () => socket.resetAndDestroy());
         }
       })
@@ -51,6 +55,16 @@ async function serve() {
 }
 
 async function probe() {
+  if (mode === 'child-cap') {
+    for (let index = 0; index < 65; index++) {
+      channel('child_process').publish({ process: new EventEmitter() });
+    }
+    return { statusCode: null, errorCode: null, requests: 0, childExit: null, childSignal: null };
+  }
+  if (mode === 'unsupported') {
+    channel('http.client.request.created').publish({ request: {} });
+    return { statusCode: null, errorCode: null, requests: 0, childExit: null, childSignal: null };
+  }
   if (mode === 'unverified') {
     const context = await request.newContext();
     let errorCode = null;
@@ -58,7 +72,7 @@ async function probe() {
       await context.get('http://127.0.0.1:1/sitemap.xml');
     } catch (error) {
       if (/\bECONNREFUSED\b/.test(error.message)) errorCode = 'ECONNREFUSED';
-      else throw new Error('Synthetic unverifiable request did not reach its expected failure');
+      else throw new Error('Synthetic unverifiable request did not reach its expected failure', { cause: error });
     } finally {
       await context.dispose();
     }
@@ -79,6 +93,30 @@ async function probe() {
   const [ready] = await once(child, 'message');
   if (!Number.isInteger(ready.port)) throw new Error('Synthetic server did not announce a port');
   process.env.E2E_PORT = String(ready.port);
+  if (['socket-cap', 'request-cap'].includes(mode)) {
+    let unexpectedError = false;
+    await Promise.all(Array.from({ length: 257 }, () => {
+      if (mode === 'socket-cap') {
+        const connection = createConnection({ host: '127.0.0.1', port: ready.port });
+        ownedConnections.push(connection);
+        return once(connection, 'connect');
+      }
+      const outgoing = get(`http://127.0.0.1:${ready.port}/sitemap.xml`);
+      ownedConnections.push(outgoing);
+      outgoing.on('error', (error) => { unexpectedError ||= error.code !== 'ECONNRESET'; });
+      return new Promise((fulfill) => outgoing.once('socket', (socket) => {
+        if (socket.connecting) socket.once('connect', fulfill);
+        else fulfill();
+      }));
+    }));
+    for (const connection of ownedConnections) connection.destroy();
+    const report = once(child, 'message');
+    child.send('finish');
+    await report;
+    const [childExit, childSignal] = await exited;
+    if (unexpectedError) throw new Error('Unexpected synthetic request-cap failure');
+    return { statusCode: null, errorCode: null, requests: 0, childExit, childSignal };
+  }
   const context = await request.newContext({ baseURL: `http://127.0.0.1:${ready.port}` });
   let statusCode = null;
   let errorCode = null;
@@ -101,8 +139,9 @@ async function probe() {
     }
   } catch (error) {
     if (/\bECONNRESET\b|socket hang up/.test(error.message)) errorCode = 'ECONNRESET';
-    else throw new Error('Synthetic reset did not reach its expected failure');
+    else throw new Error('Synthetic reset did not reach its expected failure', { cause: error });
   } finally {
+    for (const connection of ownedConnections) connection.destroy();
     await context.dispose();
   }
   let requests = 0;

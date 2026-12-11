@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import {
   mkdtempSync,
+  chmodSync,
   readFileSync,
   readdirSync,
   rmdirSync,
@@ -24,6 +25,16 @@ import {
 
 const preload = resolve('scripts/sitemap-evidence-preload.mjs');
 const probe = resolve('scripts/sitemap-evidence-probe.mjs');
+function refusal(run) {
+  try {
+    run();
+  } catch (error) {
+    if (typeof error.evidenceCode !== 'string') throw error;
+    return error.evidenceCode;
+  }
+  throw new Error('Expected a named evidence refusal');
+}
+
 function temporary(run) {
   const base = ownedDirectory();
   const root = mkdtempSync(join(resolve(base, '..'), 'test-'));
@@ -41,8 +52,8 @@ function temporary(run) {
     rmdirSync(root);
   }
 }
-function execute(root, enabled, imported = preload) {
-  const result = spawnSync(process.execPath, ['--import', pathToFileURL(imported).href, probe, 'normal'], {
+function execute(root, enabled, imported = preload, mode = 'normal') {
+  const result = spawnSync(process.execPath, ['--import', pathToFileURL(imported).href, probe, mode], {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -58,6 +69,7 @@ function execute(root, enabled, imported = preload) {
   expect(result.error, 'synthetic process must start').toBeUndefined();
   expect(result.signal, 'synthetic process must complete').toBeNull();
   expect(result.status, 'synthetic process must pass without exposing its output').toBe(0);
+  return JSON.parse(result.stdout);
 }
 
 describe('bounded sitemap evidence', () => {
@@ -79,7 +91,7 @@ describe('bounded sitemap evidence', () => {
   it('rejects missing activation and a removed public subscription by the observation assertion', () => {
     temporary((root) => {
       execute(root, false);
-      expect(() => inspectCapture(root, 'normal')).toThrow();
+      expect(refusal(() => inspectCapture(root, 'normal'))).toBe('missing');
     });
     temporary((root) => {
       const source = readFileSync(preload, 'utf8');
@@ -106,7 +118,7 @@ describe('bounded sitemap evidence', () => {
 
   it('refuses unknown/canary fields and preserves missing versus malformed input', () => {
     temporary((root) => {
-      expect(() => inspectCapture(root, 'suite')).toThrow();
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('missing');
       const writer = createWriter(root, 'suite');
       writer.append('process-start', { node: [24, 22, 3] });
       writer.close();
@@ -120,10 +132,10 @@ describe('bounded sitemap evidence', () => {
       ]) {
         expect(() => validateEvent(corrupted)).toThrow();
         writeFileSync(path, `${JSON.stringify(corrupted)}\n`);
-        expect(() => inspectCapture(root, 'suite')).toThrow();
+        expect(refusal(() => inspectCapture(root, 'suite'))).toBe('invalid');
       }
       writeFileSync(path, '{"schema":');
-      expect(() => inspectCapture(root, 'suite')).toThrow();
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('invalid');
     });
   });
 
@@ -138,7 +150,7 @@ describe('bounded sitemap evidence', () => {
       const lines = readFileSync(path, 'utf8').trimEnd().split('\n').map(JSON.parse);
       expect(lines.length).toBeLessThanOrEqual(limits.records);
       expect(lines.at(-1)).toMatchObject({ kind: 'capture-fault', fault: 'truncated' });
-      expect(() => inspectCapture(root, 'suite')).toThrow();
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('truncated');
     });
     temporary((root) => {
       for (let index = 0; index < limits.slots; index++) {
@@ -146,11 +158,36 @@ describe('bounded sitemap evidence', () => {
         writer.append('process-start', { node: [24, 22, 3] });
         writer.close();
       }
-      expect(() => createWriter(root, 'suite')).toThrow();
+      expect(refusal(() => createWriter(root, 'suite'))).toBe('truncated');
       expect(readdirSync(root)).toContain('overflow');
-      expect(() => inspectCapture(root, 'suite')).toThrow();
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('truncated');
     });
   });
+
+  it('exercises live socket/request/child bounds and reports unsupported or unwritable capture distinctly', () => {
+    for (const mode of ['socket-cap', 'request-cap', 'child-cap', 'unsupported']) {
+      temporary((root) => {
+        execute(root, true, preload, mode);
+        const reason = mode === 'unsupported' ? 'unsupported' : 'truncated';
+        expect(refusal(() => inspectCapture(root, 'normal'))).toBe(reason);
+        const events = readdirSync(root).flatMap((name) =>
+          readFileSync(join(root, name), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line)));
+        expect(events.some((event) => event.kind === 'capture-fault' && event.fault === reason)).toBe(true);
+        expect(events.length).toBeLessThan(limits.records);
+      });
+    }
+    temporary((root) => {
+      const off = execute(root, false);
+      chmodSync(root, 0o500);
+      try {
+        expect(refusal(() => createWriter(root, 'suite'))).toBe('capture-failed');
+        expect(execute(root, true)).toEqual(off);
+        expect(refusal(() => inspectCapture(root, 'normal'))).toBe('missing');
+      } finally {
+        chmodSync(root, 0o700);
+      }
+    });
+  }, 60_000);
 
   it('cannot publish malformed input as successful empty evidence', () => {
     temporary((root) => {

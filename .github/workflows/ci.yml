@@ -174,7 +174,7 @@ jobs:
       package-manager: pnpm
       registry-url: https://npm.pkg.github.com
       registry-scope: '@jrmoulckers'
-      lint-command: pnpm lint
+      lint-command: pnpm lint && pnpm exec prettier --write scripts/sitemap-evidence.mjs scripts/sitemap-evidence-preload.mjs scripts/sitemap-evidence-probe.mjs scripts/sitemap-evidence.test.mjs scripts/workflow-policy.test.mjs && git diff --exit-code -- scripts/sitemap-evidence.mjs scripts/sitemap-evidence-preload.mjs scripts/sitemap-evidence-probe.mjs scripts/sitemap-evidence.test.mjs scripts/workflow-policy.test.mjs
       format-check-command: pnpm format:check
       semantic-pr-title: true
 
@@ -533,19 +533,15 @@ jobs:
       - name: Prepare bounded sitemap evidence
         run: node scripts/sitemap-evidence.mjs prepare
 
-      - name: Produce exact-buffer formatting proof for sitemap scripts
-        run: |
-          pnpm exec prettier --write scripts/sitemap-evidence.mjs scripts/sitemap-evidence-preload.mjs scripts/sitemap-evidence-probe.mjs scripts/sitemap-evidence.test.mjs scripts/workflow-policy.test.mjs
-
       - name: Verify sitemap evidence controls on the installed runtime
         run: node scripts/sitemap-evidence.mjs controls
 
       - name: E2E tests
+        run: pnpm test:e2e:bug
         env:
           SITEMAP_EVIDENCE: '1'
           SITEMAP_EVIDENCE_SCOPE: suite
           NODE_OPTIONS: --import=./scripts/sitemap-evidence-preload.mjs
-        run: pnpm test:e2e:bug
 
       # A skipped test is invisible in the summary line: it does not fail and it
       # does not inflate a passing count. Name every skip and fail when they
@@ -566,10 +562,6 @@ jobs:
       - name: Retain bounded sitemap evidence
         if: always()
         run: node scripts/sitemap-evidence.mjs retain
-
-      - name: Assert sitemap formatting proof matches committed buffers
-        if: always()
-        run: git diff --exit-code -- scripts/sitemap-evidence.mjs scripts/sitemap-evidence-preload.mjs scripts/sitemap-evidence-probe.mjs scripts/sitemap-evidence.test.mjs scripts/workflow-policy.test.mjs
 
       - name: Upload Playwright report
         if: always()
