@@ -41,6 +41,7 @@ import { useThemeBehavior } from '~/components/theme/theme-provider';
 import { cn, formatMinutes } from '~/lib/utils';
 import { recipeDetailPath } from '~/lib/recipe-path';
 import { parseRecipeServingsDraft } from '~/lib/recipe-servings';
+import { MAX_STEP_TIMER_SECONDS, parseStepTimerMinutes } from '~/lib/recipe-step-timer';
 import { type DraftContext, type DraftIssue, useAutosaveDraft } from '~/lib/use-autosave-draft';
 import { track } from '~/lib/analytics';
 import {
@@ -660,6 +661,7 @@ export function RecipeEditor({
   const [upgrade, setUpgrade] = React.useState<string | null>(null);
   const [previewMode, setPreviewMode] = React.useState(false);
   const [servingsValidationAttempted, setServingsValidationAttempted] = React.useState(false);
+  const [timerValidationAttempt, setTimerValidationAttempt] = React.useState(0);
   const errorSummaryRef = React.useRef<HTMLDivElement>(null);
 
   // Editor-open is the top of the creation/edit funnel (#310).
@@ -1305,8 +1307,39 @@ export function RecipeEditor({
     requestAnimationFrame(() => document.getElementById('recipe-field-servings')?.focus());
   }
 
+  const timersByKey = new Map(steps.map((row) => [row.key, parseStepTimerMinutes(row.timerMinutes)]));
+  const invalidTimer = [...timersByKey.values()].some((timer) => !timer.ok);
+
+  function reportInvalidTimer() {
+    setPreviewMode(false);
+    setTimerValidationAttempt((attempt) => attempt + 1);
+  }
+
   function buildPayload(parsedServings: number | undefined): RecipeInput | null {
     if (invalidQuantityId) return null;
+    const parsedSteps: RecipeInput['steps'] = [];
+    for (const row of steps) {
+      const timer = timersByKey.get(row.key);
+      if (!timer?.ok) return null;
+      if (!row.instruction.trim()) continue;
+      parsedSteps.push({
+        section: row.section.trim() || undefined,
+        title: row.title.trim() || undefined,
+        instruction: row.instruction.trim(),
+        imageUrl: row.imageUrl.trim() || undefined,
+        imageAlt: row.imageAlt.trim() || undefined,
+        videoUrl: row.videoUrl.trim() || undefined,
+        captionUrl: row.captionUrl.trim() || undefined,
+        captionLanguage: row.captionLanguage.trim() || undefined,
+        timerSeconds: timer.seconds,
+        targetTempC: numOrUndef(row.targetTempC),
+        doneness: row.doneness.trim() || undefined,
+        techniques: row.techniques
+          .split(',')
+          .map((technique) => technique.trim())
+          .filter(Boolean),
+      });
+    }
     return {
       title: form.title.trim(),
       description: form.description.trim() || undefined,
@@ -1368,25 +1401,7 @@ export function RecipeEditor({
           stepPosition: numOrUndef(r.stepPosition),
           optional: r.optional,
         })),
-      steps: steps
-        .filter((r) => r.instruction.trim() !== '')
-        .map((r) => ({
-          section: r.section.trim() || undefined,
-          title: r.title.trim() || undefined,
-          instruction: r.instruction.trim(),
-          imageUrl: r.imageUrl.trim() || undefined,
-          imageAlt: r.imageAlt.trim() || undefined,
-          videoUrl: r.videoUrl.trim() || undefined,
-          captionUrl: r.captionUrl.trim() || undefined,
-          captionLanguage: r.captionLanguage.trim() || undefined,
-          timerSeconds: r.timerMinutes.trim() ? Math.round(Number(r.timerMinutes) * 60) : undefined,
-          targetTempC: numOrUndef(r.targetTempC),
-          doneness: r.doneness.trim() || undefined,
-          techniques: r.techniques
-            .split(',')
-            .map((t) => t.trim())
-            .filter(Boolean),
-        })),
+      steps: parsedSteps,
     };
   }
 
@@ -1398,14 +1413,23 @@ export function RecipeEditor({
     reportInvalidIngredientAmount,
     reportInvalidServings,
     servings,
+    form,
+    invalidQuantityId,
+    invalidTimer,
+    reportInvalidTimer,
   });
   buildPayloadRef.current = {
     buildPayload,
     reportInvalidIngredientAmount,
     reportInvalidServings,
     servings,
+    form,
+    invalidQuantityId,
+    invalidTimer,
+    reportInvalidTimer,
   };
-  const previewRecipe = previewMode && servings.success ? buildPayload(servings.data) : null;
+  const previewRecipe =
+    previewMode && servings.success && !invalidTimer ? buildPayload(servings.data) : null;
   const showingPreview = previewRecipe !== null;
 
   // #197: submit through useActionState + <form action>. Pending comes from the
@@ -1417,23 +1441,29 @@ export function RecipeEditor({
       _formData: FormData,
     ): Promise<Record<string, string[]>> => {
       const current = buildPayloadRef.current;
-      const payload = current.buildPayload(
-        current.servings.success ? current.servings.data : undefined,
-      );
-      if (!payload) {
-        buildPayloadRef.current.reportInvalidIngredientAmount();
+      if (current.invalidQuantityId) {
+        current.reportInvalidIngredientAmount();
         return NO_ERRORS;
       }
-      if (!payload.title) {
+      if (!current.form.title.trim()) {
         toast.error(pickKidCopy(kidSafe, 'validation.title', t('validation.titleToast')));
         return { title: ['Give your recipe a title'] };
       }
-      if (payload.visibility === 'group' && !payload.groupId) {
+      if (current.form.visibility === 'group' && !current.form.groupId) {
         toast.error(t('validation.groupToast'));
         return { groupId: ['Choose a group for this group recipe'] };
       }
       if (!current.servings.success) {
         current.reportInvalidServings();
+        return NO_ERRORS;
+      }
+      if (current.invalidTimer) {
+        current.reportInvalidTimer();
+        return NO_ERRORS;
+      }
+      const payload = current.buildPayload(current.servings.data);
+      if (!payload) {
+        current.reportInvalidTimer();
         return NO_ERRORS;
       }
       const res =
@@ -1463,10 +1493,22 @@ export function RecipeEditor({
     },
     NO_ERRORS,
   );
-  const errors = React.useMemo<Record<string, string[]>>(
-    () => ({ ...actionErrors, ...(servingsError ? { servings: [servingsError] } : {}) }),
-    [actionErrors, servingsError],
-  );
+  const timerErrors: Record<string, string[]> = {};
+  const timerLabels = new Map<string, string>();
+  if (timerValidationAttempt > 0) {
+    steps.forEach((row, index) => {
+      if (!timersByKey.get(row.key)?.ok) {
+        const key = `step-timer-${row.key}`;
+        timerErrors[key] = [t('validation.stepTimer', { maxMinutes: MAX_STEP_TIMER_SECONDS / 60 })];
+        timerLabels.set(key, t('timerForStep', { position: index + 1 }));
+      }
+    });
+  }
+  const errors = {
+    ...actionErrors,
+    ...(servingsError ? { servings: [servingsError] } : {}),
+    ...timerErrors,
+  };
   const errorKeys = Object.keys(errors);
 
   // Live section-completion cues for the in-editor navigator (#112). Derived
@@ -1568,13 +1610,17 @@ export function RecipeEditor({
   const barFallbackTitle = mode === 'edit' ? t('editingRecipe') : t('newRecipe');
   const barTitle = trimmedTitle === '' ? barFallbackTitle : trimmedTitle;
 
-  // Move focus to the summary whenever a submit attempt produces errors so
+  // Move focus to the summary whenever a save or Preview attempt produces errors so
   // screen-reader and keyboard users land on the list of what needs fixing.
   React.useEffect(() => {
     if (Object.keys(actionErrors).length > 0) {
       errorSummaryRef.current?.focus();
     }
   }, [actionErrors]);
+
+  React.useEffect(() => {
+    if (timerValidationAttempt > 0) errorSummaryRef.current?.focus();
+  }, [timerValidationAttempt]);
 
   // Distinct ingredient groups in first-appearance order. Drives the per-row
   // "assign to group" picker and whether the ungrouped rows get a labelled band.
@@ -1641,6 +1687,10 @@ export function RecipeEditor({
               reportInvalidServings();
               return;
             }
+            if (value === 'preview' && invalidTimer) {
+              reportInvalidTimer();
+              return;
+            }
             setPreviewMode(value === 'preview');
           }}
         >
@@ -1702,12 +1752,14 @@ export function RecipeEditor({
           </h2>
           <ul className="mt-2 flex list-disc flex-col gap-1 ps-8">
             {errorKeys.map((key) => {
-              const label = LABELLED_FIELDS.has(key) ? t(`fields.${key}`) : prettifyFieldKey(key);
+              const label =
+                timerLabels.get(key) ??
+                (LABELLED_FIELDS.has(key) ? t(`fields.${key}`) : prettifyFieldKey(key));
               const message = errors[key]?.[0];
               const targetId = `recipe-field-${key}`;
               return (
                 <li key={key}>
-                  {ANCHORABLE_FIELDS.has(key) ? (
+                  {ANCHORABLE_FIELDS.has(key) || timerLabels.has(key) ? (
                     <a
                       href={`#${targetId}`}
                       onClick={(e) => {
@@ -2160,6 +2212,8 @@ export function RecipeEditor({
                       row.imageUrl,
                     );
                     const optionsOpen = hasOptionData || openStepOptions.has(row.key);
+                    const timerFieldId = `recipe-field-step-timer-${row.key}`;
+                    const timerError = timerErrors[`step-timer-${row.key}`]?.[0];
                     return (
                       <div
                         key={row.key}
@@ -2257,22 +2311,32 @@ export function RecipeEditor({
 
                         {optionsOpen && (
                           <div className="grid gap-x-3 gap-y-2 border-t border-border/70 pt-3 sm:grid-cols-2">
-                            <RowField label={t('timerMinutes')}>
-                              <Input
-                                value={row.timerMinutes}
-                                onChange={(e) =>
-                                  setSteps((l) =>
-                                    l.map((r) =>
-                                      r.key === row.key
-                                        ? { ...r, timerMinutes: e.target.value }
-                                        : r,
-                                    ),
-                                  )
-                                }
-                                placeholder={t('placeholders.timerMinutes')}
-                                inputMode="decimal"
-                              />
-                            </RowField>
+                            <div className="flex flex-col gap-1">
+                              <RowField label={t('timerMinutes')}>
+                                <Input
+                                  id={timerFieldId}
+                                  value={row.timerMinutes}
+                                  aria-invalid={timerError ? true : undefined}
+                                  aria-describedby={timerError ? `${timerFieldId}-error` : undefined}
+                                  onChange={(e) =>
+                                    setSteps((l) =>
+                                      l.map((r) =>
+                                        r.key === row.key
+                                          ? { ...r, timerMinutes: e.target.value }
+                                          : r,
+                                      ),
+                                    )
+                                  }
+                                  placeholder={t('placeholders.timerMinutes')}
+                                  inputMode="decimal"
+                                />
+                              </RowField>
+                              {timerError ? (
+                                <p id={`${timerFieldId}-error`} className="text-xs text-destructive">
+                                  {timerError}
+                                </p>
+                              ) : null}
+                            </div>
                             <RowField label={t('techniques')}>
                               <Input
                                 value={row.techniques}
