@@ -40,6 +40,7 @@ import { useThemeBehavior } from '~/components/theme/theme-provider';
 
 import { cn, formatMinutes } from '~/lib/utils';
 import { recipeDetailPath } from '~/lib/recipe-path';
+import { parseRecipeServingsDraft } from '~/lib/recipe-servings';
 import { type DraftContext, type DraftIssue, useAutosaveDraft } from '~/lib/use-autosave-draft';
 import { track } from '~/lib/analytics';
 import {
@@ -658,6 +659,7 @@ export function RecipeEditor({
   const { kidSafe } = useThemeBehavior();
   const [upgrade, setUpgrade] = React.useState<string | null>(null);
   const [previewMode, setPreviewMode] = React.useState(false);
+  const [servingsValidationAttempted, setServingsValidationAttempted] = React.useState(false);
   const errorSummaryRef = React.useRef<HTMLDivElement>(null);
 
   // Editor-open is the top of the creation/edit funnel (#310).
@@ -1293,14 +1295,24 @@ export function RecipeEditor({
     });
   }
 
-  function buildPayload(): RecipeInput | null {
+  const servings = parseRecipeServingsDraft(form.servings);
+  const servingsError =
+    servingsValidationAttempted && !servings.success ? t('validation.servings') : undefined;
+
+  function reportInvalidServings() {
+    setServingsValidationAttempted(true);
+    setPreviewMode(false);
+    requestAnimationFrame(() => document.getElementById('recipe-field-servings')?.focus());
+  }
+
+  function buildPayload(parsedServings: number | undefined): RecipeInput | null {
     if (invalidQuantityId) return null;
     return {
       title: form.title.trim(),
       description: form.description.trim() || undefined,
       coverImageUrl: form.coverImageUrl.trim() || undefined,
       coverImageAlt: form.coverImageAlt.trim() || undefined,
-      servings: numOrUndef(form.servings),
+      servings: parsedServings,
       servingsNoun: form.servingsNoun.trim() || undefined,
       prepMinutes: numOrUndef(form.prepMinutes),
       cookMinutes: numOrUndef(form.cookMinutes),
@@ -1381,20 +1393,33 @@ export function RecipeEditor({
   // Keep the payload builder fresh for the action closure without recreating
   // the action each render. BuildPayload closes over the latest form /
   // ingredient / step state on every render.
-  const buildPayloadRef = React.useRef({ buildPayload, reportInvalidIngredientAmount });
-  buildPayloadRef.current = { buildPayload, reportInvalidIngredientAmount };
-  const previewRecipe = previewMode ? buildPayload() : null;
+  const buildPayloadRef = React.useRef({
+    buildPayload,
+    reportInvalidIngredientAmount,
+    reportInvalidServings,
+    servings,
+  });
+  buildPayloadRef.current = {
+    buildPayload,
+    reportInvalidIngredientAmount,
+    reportInvalidServings,
+    servings,
+  };
+  const previewRecipe = previewMode && servings.success ? buildPayload(servings.data) : null;
   const showingPreview = previewRecipe !== null;
 
   // #197: submit through useActionState + <form action>. Pending comes from the
   // hook and the server's Zod field errors flow back as the returned state, so
   // there's no manual useTransition or setErrors bookkeeping to keep in sync.
-  const [errors, formAction, pending] = React.useActionState(
+  const [actionErrors, formAction, pending] = React.useActionState(
     async (
       _prev: Record<string, string[]>,
       _formData: FormData,
     ): Promise<Record<string, string[]>> => {
-      const payload = buildPayloadRef.current.buildPayload();
+      const current = buildPayloadRef.current;
+      const payload = current.buildPayload(
+        current.servings.success ? current.servings.data : undefined,
+      );
       if (!payload) {
         buildPayloadRef.current.reportInvalidIngredientAmount();
         return NO_ERRORS;
@@ -1406,6 +1431,10 @@ export function RecipeEditor({
       if (payload.visibility === 'group' && !payload.groupId) {
         toast.error(t('validation.groupToast'));
         return { groupId: ['Choose a group for this group recipe'] };
+      }
+      if (!current.servings.success) {
+        current.reportInvalidServings();
+        return NO_ERRORS;
       }
       const res =
         mode === 'edit' && recipeId
@@ -1433,6 +1462,10 @@ export function RecipeEditor({
       return res.fieldErrors ?? NO_ERRORS;
     },
     NO_ERRORS,
+  );
+  const errors = React.useMemo<Record<string, string[]>>(
+    () => ({ ...actionErrors, ...(servingsError ? { servings: [servingsError] } : {}) }),
+    [actionErrors, servingsError],
   );
   const errorKeys = Object.keys(errors);
 
@@ -1482,7 +1515,7 @@ export function RecipeEditor({
     (numOrUndef(form.prepMinutes) ?? 0) +
     (numOrUndef(form.cookMinutes) ?? 0) +
     (numOrUndef(form.restMinutes) ?? 0);
-  const trimmedServings = form.servings.trim();
+  const trimmedServings = servings.success ? form.servings.trim() : '';
   const trimmedServingsNoun = form.servingsNoun.trim();
   const summaryVitals: { key: string; icon: LucideIcon; text: string }[] = [];
   if (filledIngredientCount > 0) {
@@ -1538,10 +1571,10 @@ export function RecipeEditor({
   // Move focus to the summary whenever a submit attempt produces errors so
   // screen-reader and keyboard users land on the list of what needs fixing.
   React.useEffect(() => {
-    if (Object.keys(errors).length > 0) {
+    if (Object.keys(actionErrors).length > 0) {
       errorSummaryRef.current?.focus();
     }
-  }, [errors]);
+  }, [actionErrors]);
 
   // Distinct ingredient groups in first-appearance order. Drives the per-row
   // "assign to group" picker and whether the ungrouped rows get a labelled band.
@@ -1602,6 +1635,10 @@ export function RecipeEditor({
           onValueChange={(value) => {
             if (value === 'preview' && invalidQuantityId) {
               reportInvalidIngredientAmount();
+              return;
+            }
+            if (value === 'preview' && !servings.success) {
+              reportInvalidServings();
               return;
             }
             setPreviewMode(value === 'preview');
