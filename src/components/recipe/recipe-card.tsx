@@ -106,6 +106,7 @@ export function RecipeCard({
 }) {
   const t = useTranslations('recipe');
   const tNames = useTranslations('classificationNames');
+  const tDifficulty = useTranslations('recipeDetail.difficulty');
   const summary =
     recipe.ratingCount != null && recipe.ratingSum != null
       ? summaryFromAggregates(recipe.ratingCount, recipe.ratingSum)
@@ -276,7 +277,7 @@ export function RecipeCard({
                 </span>
               </span>
             )}
-            {recipe.difficulty && <span className="capitalize">{recipe.difficulty}</span>}
+            {recipe.difficulty && <span>{tDifficulty(recipe.difficulty)}</span>}
           </div>
         </div>
       </div>

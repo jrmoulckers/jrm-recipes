@@ -7,8 +7,19 @@ import { RefreshCw, Wifi, WifiOff } from 'lucide-react';
 import { cn } from '~/lib/utils';
 import { Button } from '~/components/ui/button';
 
-/** Delay before the auto-reload, giving a restored connection a beat to settle. */
+/** Delay before recovery, giving a restored connection a beat to settle. */
 export const RECONNECT_DELAY_MS = 600;
+
+export function recoverOfflinePage(
+  location: Pick<Location, 'pathname' | 'replace' | 'reload'> = window.location,
+): void {
+  // A fallback response keeps the requested URL; only the utility URL lacks one.
+  if (location.pathname === '/~offline' || location.pathname === '/~offline/') {
+    location.replace('/');
+  } else {
+    location.reload();
+  }
+}
 
 /**
  * If we're online, flip the UI into its "retrying" state and schedule a reload
@@ -37,7 +48,7 @@ export function scheduleReconnect(
 
 /**
  * Connectivity-aware controls for the offline fallback page. Watches the
- * browser's online/offline events, auto-reloads the moment the network is
+ * browser's online/offline events, recovers the moment the network is
  * back, and offers a manual retry. Rendered on `/~offline`, which the service
  * worker serves when a navigation fails with no cached copy.
  */
@@ -56,12 +67,12 @@ export function OfflineReconnect() {
       if (reloadTimer !== undefined) return;
       reloadTimer = scheduleReconnect(isNowOnline, {
         onRetrying: () => setRetrying(true),
-        reload: () => window.location.reload(),
+        reload: () => recoverOfflinePage(),
       });
     };
 
     // Already online at mount? The `online` event will never fire, so kick off
-    // the reload now. Otherwise the badge promises a reload that never comes.
+    // recovery now. Otherwise the badge promises recovery that never comes.
     reconnect(isOnline);
 
     const handleOnline = () => {
@@ -89,7 +100,7 @@ export function OfflineReconnect() {
 
   const retry = React.useCallback(() => {
     setRetrying(true);
-    window.location.reload();
+    recoverOfflinePage();
   }, []);
 
   return (

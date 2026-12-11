@@ -312,6 +312,12 @@
     }
   },
   "metadata": {
+    "sharedRecipe": {
+      "notFoundTitle": "Geteiltes Rezept nicht gefunden",
+      "notFoundDescription": "Dieser Link zu einem geteilten Rezept ist auf {brand} nicht verfügbar.",
+      "title": "Geteilt · {title}",
+      "description": "Öffne ein privates Familienrezept, das auf {brand} mit dir geteilt wurde."
+    },
     "tagline": "Familienrezepte, lebendig bewahrt.",
     "description": "Erstelle, koche und gib die Lieblingsrezepte deiner Familie weiter. Schön, gemeinsam.",
     "shortcuts": {
@@ -708,7 +714,8 @@
     "validation": {
       "titleToast": "Dein Rezept braucht einen Titel.",
       "groupToast": "Wähle eine Gruppe aus oder ändere die Sichtbarkeit des Rezepts.",
-      "quantity": "Gib eine gültige Zahl oder einen Bruch ein oder lass die Menge leer."
+      "quantity": "Gib eine gültige Zahl oder einen Bruch ein oder lass die Menge leer.",
+      "servings": "Gib eine ganze Zahl von 1 bis 1000 ein oder lass die Portionen leer."
     },
     "nav": {
       "aria": "Rezeptabschnitte",
@@ -2747,6 +2754,9 @@
     "cookWithInput": {
       "addIngredients": "Zutaten hinzufügen, die du hast…",
       "addMore": "Mehr hinzufügen…",
+      "limitPlaceholder": "Zutatenlimit erreicht…",
+      "limitReached": "Du kannst bis zu {count} Zutaten verwenden. Entferne eine Zutat, um eine weitere hinzuzufügen. Nicht angenommene Zutaten bleiben im Eingabefeld.",
+      "tooLong": "Jede Zutat darf höchstens {count} Zeichen enthalten. Kürze die Zutaten, die im Eingabefeld bleiben, und versuche es erneut.",
       "addIngredientAria": "Eine Zutat hinzufügen, die du hast",
       "removeItem": "{item} entfernen",
       "help": "Gib ein, was in deinem Vorratsschrank ist. Wir sortieren Rezepte danach, wie viel du schon da hast."

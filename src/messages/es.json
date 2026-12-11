@@ -312,6 +312,12 @@
     }
   },
   "metadata": {
+    "sharedRecipe": {
+      "notFoundTitle": "Receta compartida no encontrada",
+      "notFoundDescription": "Este enlace a una receta compartida no está disponible en {brand}.",
+      "title": "Compartida · {title}",
+      "description": "Abre una receta familiar privada compartida contigo en {brand}."
+    },
     "tagline": "Recetas de familia, siempre vivas.",
     "description": "Crea, cocina y transmite las recetas que tu familia adora, juntos y con cariño.",
     "shortcuts": {
@@ -708,7 +714,8 @@
     "validation": {
       "titleToast": "Tu receta necesita un título.",
       "groupToast": "Elige un grupo o cambia la visibilidad de la receta.",
-      "quantity": "Introduce un número o una fracción válidos, o deja la cantidad en blanco."
+      "quantity": "Introduce un número o una fracción válidos, o deja la cantidad en blanco.",
+      "servings": "Introduce un número entero de 1 a 1000 o deja las porciones en blanco."
     },
     "nav": {
       "aria": "Secciones de la receta",
@@ -2747,6 +2754,9 @@
     "cookWithInput": {
       "addIngredients": "Añade ingredientes que tienes…",
       "addMore": "Añade más…",
+      "limitPlaceholder": "Límite de la despensa alcanzado…",
+      "limitReached": "Puedes usar hasta {count} ingredientes. Quita un ingrediente para añadir otro. Los ingredientes no aceptados permanecen en el campo.",
+      "tooLong": "Cada ingrediente debe tener como máximo {count} caracteres. Acorta los ingredientes que quedan en el campo e inténtalo de nuevo.",
       "addIngredientAria": "Añadir un ingrediente que tienes",
       "removeItem": "Quitar {item}",
       "help": "Escribe qué hay en tu despensa. Ordenaremos las recetas según cuánto tienes ya."

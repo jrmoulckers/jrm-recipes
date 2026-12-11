@@ -458,6 +458,7 @@ export function tagFilterSlug(tag: string): string {
 
 /** Upper bound on pantry items accepted by the "cook with what you have" mode. */
 export const MAX_PANTRY_ITEMS = 15;
+export const MAX_PANTRY_ITEM_LENGTH = 60;
 
 /**
  * Parse the `?have=` pantry list for the "cook with what you have" mode. Accepts
@@ -472,7 +473,7 @@ export function parseHaveParam(value: string | string[] | undefined): string[] {
   for (const chunk of raw) {
     for (const part of chunk.split(',')) {
       const item = part.trim();
-      if (item.length === 0 || item.length > 60) continue;
+      if (item.length === 0 || item.length > MAX_PANTRY_ITEM_LENGTH) continue;
       const key = item.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);

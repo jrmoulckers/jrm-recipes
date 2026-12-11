@@ -312,6 +312,12 @@
     }
   },
   "metadata": {
+    "sharedRecipe": {
+      "notFoundTitle": "Shared recipe not found",
+      "notFoundDescription": "This shared recipe link is not available on {brand}.",
+      "title": "Shared · {title}",
+      "description": "Open a private family recipe shared with you on {brand}."
+    },
     "tagline": "Family recipes, kept alive.",
     "description": "Create, cook, and pass down the recipes your family loves. Beautifully, together.",
     "shortcuts": {
@@ -708,7 +714,8 @@
     "validation": {
       "titleToast": "Your recipe needs a title.",
       "groupToast": "Pick a group, or change the recipe's visibility.",
-      "quantity": "Enter a valid number or fraction, or leave the quantity blank."
+      "quantity": "Enter a valid number or fraction, or leave the quantity blank.",
+      "servings": "Enter a whole number from 1 to 1000, or leave servings blank."
     },
     "nav": {
       "aria": "Recipe sections",
@@ -2747,6 +2754,9 @@
     "cookWithInput": {
       "addIngredients": "Add ingredients you have…",
       "addMore": "Add more…",
+      "limitPlaceholder": "Pantry limit reached…",
+      "limitReached": "You can use up to {count} ingredients. Remove an ingredient to add another. Unaccepted ingredients stay in the input.",
+      "tooLong": "Each ingredient must be {count} characters or fewer. Shorten the ingredients kept in the input and try again.",
       "addIngredientAria": "Add an ingredient you have",
       "removeItem": "Remove {item}",
       "help": "Enter what's in your pantry. We'll rank recipes by how much you already have."

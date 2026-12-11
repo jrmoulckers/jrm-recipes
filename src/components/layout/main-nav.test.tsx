@@ -1,7 +1,8 @@
 import type * as React from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { useBottomNavStore } from '~/lib/bottom-nav-store';
 import { IntlWrapper } from '~/test/intl';
 
 const pathnameMock = vi.fn(() => '/plan');
@@ -82,10 +83,110 @@ describe('BottomNav', () => {
     expect(screen.getByRole('link', { name: 'Profile' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('hides itself on immersive routes', () => {
-    pathnameMock.mockReturnValue('/recipes/sunday-sauce/cook');
+  it.each([
+    '/pricing',
+    '/redeem',
+    '/cooks/jrmoulckers',
+    '/cooks/jrmoulckers/followers',
+    '/cooks/jrmoulckers/following',
+    '/cooks/printmaker',
+    '/cooks/new',
+    '/cooks/edit',
+    '/recipes/cook-with',
+    '/recipes/cook',
+    '/recipes/print',
+    '/recipes/cookbook/sunday-sauce',
+    '/recipes/printmaker/sunday-sauce',
+    '/recipes/lucia/cook',
+    '/recipes/lucia/print',
+    '/recipes/lucia/cookbook',
+    '/recipes/lucia/printable-cake',
+    '/recipes/lucia/new',
+    '/recipes/lucia/edit',
+    '/collections/print',
+  ])('keeps the default bottom tabs on ordinary route %s', (pathname) => {
+    pathnameMock.mockReturnValue(pathname);
+    renderNav(<BottomNav />);
+
+    const nav = screen.getByRole('navigation', { name: 'Primary mobile' });
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Home', 'Recipes', 'Plan', 'Shopping', 'Profile']);
+  });
+
+  it.each([
+    '/recipes/lucia/sunday-sauce/cook',
+    '/recipes/lucia/sunday-sauce/print',
+    '/recipes/lucia/sunday-sauce/keepsake',
+    '/recipes/lucia/sunday-sauce/edit',
+    '/recipes/cookbook/printable-cake/cook',
+    '/recipes/new',
+    '/plan/print',
+    '/collections/family/print',
+  ])('hides itself on focused route %s', (pathname) => {
+    pathnameMock.mockReturnValue(pathname);
     const { container } = renderNav(<BottomNav />);
 
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('preserves hydrated pinned tabs and the final Profile slot on ordinary cook routes', () => {
+    const { pinned, hydrated } = useBottomNavStore.getState();
+    useBottomNavStore.setState({
+      pinned: ['journal', 'saved', 'family', 'discover'],
+      hydrated: true,
+    });
+    try {
+      pathnameMock.mockReturnValue('/cooks/jrmoulckers');
+      renderNav(<BottomNav />);
+
+      const nav = screen.getByRole('navigation', { name: 'Primary mobile' });
+      expect(
+        within(nav)
+          .getAllByRole('link')
+          .map((link) => link.getAttribute('href')),
+      ).toEqual(['/journal', '/collections', '/groups', '/discover', '/profile']);
+    } finally {
+      cleanup();
+      useBottomNavStore.setState({ pinned, hydrated });
+    }
+  });
+
+  it('updates visibility when navigating between ordinary and focused routes', () => {
+    pathnameMock.mockReturnValue('/pricing');
+    const { rerender } = renderNav(<BottomNav />);
+
+    for (const pathname of [
+      '/cooks/jrmoulckers',
+      '/cooks/jrmoulckers/followers',
+      '/cooks/jrmoulckers/following',
+      '/recipes/lucia/print',
+    ]) {
+      pathnameMock.mockReturnValue(pathname);
+      rerender(
+        <IntlWrapper>
+          <BottomNav />
+        </IntlWrapper>,
+      );
+      expect(screen.getByRole('navigation', { name: 'Primary mobile' })).toBeInTheDocument();
+    }
+
+    pathnameMock.mockReturnValue('/recipes/lucia/sunday-sauce/edit');
+    rerender(
+      <IntlWrapper>
+        <BottomNav />
+      </IntlWrapper>,
+    );
+    expect(screen.queryByRole('navigation', { name: 'Primary mobile' })).not.toBeInTheDocument();
+
+    pathnameMock.mockReturnValue('/recipes');
+    rerender(
+      <IntlWrapper>
+        <BottomNav />
+      </IntlWrapper>,
+    );
+    expect(screen.getByRole('link', { name: 'Recipes' })).toHaveAttribute('aria-current', 'page');
   });
 });

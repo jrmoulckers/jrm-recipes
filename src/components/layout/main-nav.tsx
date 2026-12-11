@@ -76,14 +76,13 @@ export function BottomNav({ user }: { user?: BottomNavUser | null }) {
   const hydrated = useBottomNavStore((s) => s.hydrated);
   const storedPinned = useBottomNavStore((s) => s.pinned);
 
-  // Hide chrome in immersive / focused routes (cook mode, print, and the
-  // recipe editor. Its sticky mobile Save/Cancel bar owns the bottom edge,
-  // issue #294).
+  // Match focused route shapes, not cook handles or recipe slugs. The editor
+  // owns the bottom edge with its sticky Save/Cancel bar (#294).
   if (
-    pathname.includes('/cook') ||
-    pathname.includes('/print') ||
-    pathname.endsWith('/edit') ||
-    pathname.endsWith('/new')
+    /^\/recipes\/[^/]+\/[^/]+\/(?:cook|print|keepsake|edit)$/.test(pathname) ||
+    pathname === '/recipes/new' ||
+    pathname === '/plan/print' ||
+    /^\/collections\/[^/]+\/print$/.test(pathname)
   )
     return null;
 

@@ -78,7 +78,18 @@ personalized caches are removed.
 
 ## Offline fallbacks
 
-The offline page lives at [`src/app/~offline/page.tsx`](../src/app/~offline/page.tsx). It explains that opened recipes and Cook Mode can still work offline and mounts [`OfflineReconnect`](../src/components/pwa/offline-reconnect.tsx), which reloads when the browser returns online and offers a manual retry.
+The offline page lives at [`src/app/~offline/page.tsx`](../src/app/~offline/page.tsx). It explains that opened recipes and Cook Mode can still work offline and mounts [`OfflineReconnect`](../src/components/pwa/offline-reconnect.tsx), which recovers when already online or when the browser returns online and offers a manual retry. Recovery replaces an explicit `/~offline` visit with `/`, avoiding a self-reload loop; fallback HTML served at another requested URL reloads that URL instead, preserving its query and fragment. Both automatic recovery and manual retry use the same destination rule, with no persistent retry state. This behavior is confined to the fallback component, not active Cook Mode.
+
+[`tests/e2e/bug-1219.spec.ts`](../tests/e2e/bug-1219.spec.ts) alone uses the installed
+Playwright `chrome` channel and requires Chrome 155 or newer. The bundled browser reported
+`navigator.onLine` as true after an offline document navigation despite blocked transport.
+The [upstream navigation-control test](https://github.com/microsoft/playwright/blob/v1.64.0/tests/library/browsercontext-basic.spec.ts)
+skips Chromium below 155; this motivates the venue, not a causal diagnosis of the earlier reset
+or a universal driver-compatibility guarantee. The spec asserts offline state before and after
+navigation and attaches the driver, channel, and effective browser version. Missing, old, or
+incompatible Chrome fails setup; there is no installation fallback.
+Other specs retain their configured browser. This CI venue does not establish installed-PWA,
+physical-device, or production acceptance.
 
 Fallback matching is shared by [`src/lib/offline-fallback.ts`](../src/lib/offline-fallback.ts):
 

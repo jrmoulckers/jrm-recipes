@@ -8,7 +8,7 @@ import { Search } from 'lucide-react';
 import { Button } from '~/components/ui/button';
 import { CloseButton } from '~/components/ui/close-button';
 import { pathnameWithQuery } from '~/lib/routes';
-import { MAX_PANTRY_ITEMS } from '~/server/recipes/search';
+import { MAX_PANTRY_ITEMS, MAX_PANTRY_ITEM_LENGTH } from '~/server/recipes/search';
 
 /**
  * Chips input for "cook with what you have". Pantry items live in the URL
@@ -21,6 +21,11 @@ export function CookWithInput({ initial }: { initial: string[] }) {
   const pathname = usePathname();
   const [items, setItems] = React.useState<string[]>(initial);
   const [draft, setDraft] = React.useState('');
+  const [overflow, setOverflow] = React.useState(false);
+  const [tooLong, setTooLong] = React.useState(false);
+  const helpId = React.useId();
+  const feedbackId = React.useId();
+  const atLimit = items.length >= MAX_PANTRY_ITEMS;
   const [, startTransition] = React.useTransition();
 
   // Reflect URL-driven changes (back/forward, shared link) into local chips.
@@ -44,15 +49,28 @@ export function CookWithInput({ initial }: { initial: string[] }) {
       .filter(Boolean);
     const seen = new Set(items.map((i) => i.toLowerCase()));
     const next = [...items];
+    const rejected: string[] = [];
+    let exceedsCapacity = false;
+    let exceedsLength = false;
     for (const addition of additions) {
-      if (addition.length > 60) continue;
       const key = addition.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
+      if (addition.length > MAX_PANTRY_ITEM_LENGTH) {
+        rejected.push(addition);
+        exceedsLength = true;
+        continue;
+      }
+      if (next.length >= MAX_PANTRY_ITEMS) {
+        rejected.push(addition);
+        exceedsCapacity = true;
+        continue;
+      }
       next.push(addition);
-      if (next.length >= MAX_PANTRY_ITEMS) break;
     }
-    setDraft('');
+    setDraft(rejected.join(', '));
+    setOverflow(exceedsCapacity);
+    setTooLong(exceedsLength);
     if (next.length !== items.length) commit(next);
   };
 
@@ -87,22 +105,48 @@ export function CookWithInput({ initial }: { initial: string[] }) {
         ))}
         <input
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setOverflow(false);
+            setTooLong(false);
+          }}
           onKeyDown={handleKeyDown}
           onBlur={() => addFrom(draft)}
           placeholder={
-            items.length === 0 ? t('cookWithInput.addIngredients') : t('cookWithInput.addMore')
+            atLimit
+              ? t('cookWithInput.limitPlaceholder')
+              : items.length === 0
+                ? t('cookWithInput.addIngredients')
+                : t('cookWithInput.addMore')
           }
           className="min-w-40 flex-1 bg-transparent px-2 py-1 text-sm outline-hidden placeholder:text-muted-foreground"
           aria-label={t('cookWithInput.addIngredientAria')}
+          aria-describedby={`${helpId} ${feedbackId}`}
+          aria-invalid={(overflow && atLimit) || tooLong || undefined}
         />
-        {items.length > 0 && (
-          <Button type="button" variant="ghost" size="sm" onClick={() => commit([])}>
+        {(items.length > 0 || draft.length > 0) && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setDraft('');
+              setOverflow(false);
+              setTooLong(false);
+              commit([]);
+            }}
+          >
             {t('common.clear')}
           </Button>
         )}
       </div>
-      <p className="text-sm text-muted-foreground">{t('cookWithInput.help')}</p>
+      <p id={helpId} className="text-sm text-muted-foreground">
+        {t('cookWithInput.help')}
+      </p>
+      <div id={feedbackId} role="status" className="text-sm text-muted-foreground empty:hidden">
+        {atLimit && <p>{t('cookWithInput.limitReached', { count: MAX_PANTRY_ITEMS })}</p>}
+        {tooLong && <p>{t('cookWithInput.tooLong', { count: MAX_PANTRY_ITEM_LENGTH })}</p>}
+      </div>
     </div>
   );
 }
