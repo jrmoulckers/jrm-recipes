@@ -282,7 +282,8 @@ async function probe() {
     let serverClosed = 0;
     child.on('message', (message) => {
       if (message.closed !== undefined) {
-        if (message.closed !== serverClosed + 1) throw new Error('Synthetic close acknowledgement differs');
+        if (message.closed !== serverClosed + 1)
+          throw new Error('Synthetic close acknowledgement differs');
         serverClosed = message.closed;
       }
     });
