@@ -60,13 +60,14 @@ const put = (root, path, value) => {
   writeFileSync(target, value);
 };
 const fetchCachePath = `.next/cache/fetch-cache/${'a'.repeat(64)}`;
-const sitemapCachePath =
-  `.next/server/route-cache/APP_ROUTE/${digest(Buffer.from('/sitemap.xml/route', 'utf8'))}` +
-  '/$/sitemap.xml';
+const routeCacheRoot = '.next/server/route-cache/APP_ROUTE';
+const manifestOwner = digest(Buffer.from('/manifest.webmanifest/route', 'utf8'));
+const sitemapOwner = digest(Buffer.from('/sitemap.xml/route', 'utf8'));
+const manifestCachePath = `${routeCacheRoot}/${manifestOwner}/$/manifest.webmanifest`;
 const runtimeCacheFiles = [
   [fetchCachePath, 'synthetic fetch cache data\n'],
-  [`${sitemapCachePath}.body`, '<urlset/>\n'],
-  [`${sitemapCachePath}.meta`, '{"status":200}\n'],
+  [`${manifestCachePath}.body`, '{"name":"synthetic PWA"}\n'],
+  [`${manifestCachePath}.meta`, '{"status":200}\n'],
 ];
 function fixture(present = false) {
   const base = resolve('ci-artifact', 'recipe-create-controls');
@@ -545,11 +546,12 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
   it('refuses executable and unknown additions inside runtime-data namespaces', () => {
     for (const path of [
       `${fetchCachePath}.js`,
-      `${sitemapCachePath}.js`,
+      `${manifestCachePath}.js`,
       '.next/cache/fetch-cache/not-a-hashed-key',
       '.next/cache/unknown.bin',
-      `${sitemapCachePath}.meta.extra`,
-      `.next/server/route-cache/APP_ROUTE/${'b'.repeat(64)}/$/sitemap.xml.body`,
+      `${manifestCachePath}.meta.extra`,
+      `${routeCacheRoot}/${'b'.repeat(64)}/$/manifest.webmanifest.body`,
+      `${routeCacheRoot}/${sitemapOwner}/$/sitemap.xml.body`,
     ]) {
       const root = fixture();
       expect(execute(script, ['prepare', root]).status).toBe(0);

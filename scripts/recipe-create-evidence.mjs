@@ -709,10 +709,10 @@ function resourceMap(rows) {
 function runtimeResourceKind(path) {
   if (/^cache\/fetch-cache\/[a-f0-9]{64}$/.test(path)) return 'fetch-cache';
   // Next namespaces response-cache data by the compiled route's owner identity.
-  const owner = digest(Buffer.from('/sitemap.xml/route', 'utf8'));
-  const sitemap = `server/route-cache/APP_ROUTE/${owner}/$/sitemap.xml`;
-  if (path === `${sitemap}.body`) return 'sitemap-route-body';
-  if (path === `${sitemap}.meta`) return 'sitemap-route-meta';
+  const owner = digest(Buffer.from('/manifest.webmanifest/route', 'utf8'));
+  const manifest = `server/route-cache/APP_ROUTE/${owner}/$/manifest.webmanifest`;
+  if (path === `${manifest}.body`) return 'pwa-manifest-body';
+  if (path === `${manifest}.meta`) return 'pwa-manifest-meta';
 }
 
 function resourceChanges(before, after) {
