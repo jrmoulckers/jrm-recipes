@@ -346,11 +346,11 @@ describe('PrintView footer wrapping (#1174)', () => {
         ['Copy as Markdown', serializeRecipeMarkdown],
         ['Copy share caption', serializeShareCaption],
       ] as const) {
-        await user.click(screen.getByRole('button', { name: 'Export', exact: true }));
-        await user.click(screen.getByRole('menuitem', { name: label, exact: true }));
+        await user.click(screen.getByRole('button', { name: 'Export' }));
+        await user.click(screen.getByRole('menuitem', { name: label }));
         await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(serialize(current)));
       }
-      await user.click(screen.getByRole('button', { name: 'Copy link', exact: true }));
+      await user.click(screen.getByRole('button', { name: 'Copy link' }));
       await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(recipeUrl(current)));
     });
   });
