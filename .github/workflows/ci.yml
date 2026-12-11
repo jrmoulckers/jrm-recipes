@@ -530,8 +530,18 @@ jobs:
         run: |
           node scripts/playwright-discovery.mjs collect -- pnpm exec playwright test --list --reporter=json
 
+      - name: Prepare bounded sitemap evidence
+        run: node scripts/sitemap-evidence.mjs prepare
+
+      - name: Verify sitemap evidence controls on the installed runtime
+        run: node scripts/sitemap-evidence.mjs controls
+
       - name: E2E tests
         run: pnpm test:e2e:bug
+        env:
+          SITEMAP_EVIDENCE: '1'
+          SITEMAP_EVIDENCE_SCOPE: suite
+          NODE_OPTIONS: --import=./scripts/sitemap-evidence-preload.mjs
 
       # A skipped test is invisible in the summary line: it does not fail and it
       # does not inflate a passing count. Name every skip and fail when they
@@ -546,6 +556,12 @@ jobs:
         if: always()
         run: |
           node scripts/playwright-discovery.mjs retain
+
+      # Metadata is safe for the existing PUBLIC-repo Actions-reader audience,
+      # not maintainer-private. Keep the existing uploader/retention unchanged.
+      - name: Retain bounded sitemap evidence
+        if: always()
+        run: node scripts/sitemap-evidence.mjs retain
 
       - name: Upload Playwright report
         if: always()
