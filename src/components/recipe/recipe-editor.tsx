@@ -1504,7 +1504,7 @@ export function RecipeEditor({
       }
     });
   }
-  const errors = {
+  const errors: Record<string, string[]> = {
     ...actionErrors,
     ...(servingsError ? { servings: [servingsError] } : {}),
     ...timerErrors,

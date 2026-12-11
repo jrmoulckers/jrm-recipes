@@ -34,7 +34,12 @@ function renderEditor(mode: 'create' | 'edit' = 'create') {
   return render(
     <IntlWrapper>
       <ConfirmProvider>
-        <RecipeEditor mode={mode} recipeId="recipe-1229" initialTitle="Timer draft" />
+        <RecipeEditor
+          mode={mode}
+          recipeId="recipe-1229"
+          initialTitle="Timer draft"
+          groups={[{ id: 'group-1229', name: 'Timer test group' }]}
+        />
       </ConfirmProvider>
     </IntlWrapper>,
   );
