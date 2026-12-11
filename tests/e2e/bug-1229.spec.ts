@@ -11,7 +11,7 @@ test('step timer drafts block Preview until corrected without saving (#1229)', a
   await page.goto('/recipes/new?flow=full');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   const steps = page.locator('#editor-steps');
-  const instruction = steps.getByLabel('Instruction', { exact: true });
+  const instruction = steps.getByRole('textbox', { name: 'Instruction', exact: true });
   await instruction.fill('Rest the batter, then bake until golden.');
   await steps.getByRole('button', { name: 'More options', exact: true }).click();
   const timer = steps.getByLabel('Timer in minutes', { exact: true });
