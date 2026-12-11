@@ -530,7 +530,21 @@ jobs:
         run: |
           node scripts/playwright-discovery.mjs collect -- pnpm exec playwright test --list --reporter=json
 
+      - name: Prepare bounded sitemap evidence
+        run: node scripts/sitemap-evidence.mjs prepare
+
+      - name: Produce exact-buffer formatting proof for sitemap scripts
+        run: |
+          pnpm exec prettier --write scripts/sitemap-evidence.mjs scripts/sitemap-evidence-preload.mjs scripts/sitemap-evidence-probe.mjs scripts/sitemap-evidence.test.mjs scripts/workflow-policy.test.mjs
+
+      - name: Verify sitemap evidence controls on the installed runtime
+        run: node scripts/sitemap-evidence.mjs controls
+
       - name: E2E tests
+        env:
+          SITEMAP_EVIDENCE: '1'
+          SITEMAP_EVIDENCE_SCOPE: suite
+          NODE_OPTIONS: --import=./scripts/sitemap-evidence-preload.mjs
         run: pnpm test:e2e:bug
 
       # A skipped test is invisible in the summary line: it does not fail and it
@@ -546,6 +560,16 @@ jobs:
         if: always()
         run: |
           node scripts/playwright-discovery.mjs retain
+
+      # Metadata is safe for the existing PUBLIC-repo Actions-reader audience,
+      # not maintainer-private. Keep the existing uploader/retention unchanged.
+      - name: Retain bounded sitemap evidence
+        if: always()
+        run: node scripts/sitemap-evidence.mjs retain
+
+      - name: Assert sitemap formatting proof matches committed buffers
+        if: always()
+        run: git diff --exit-code -- scripts/sitemap-evidence.mjs scripts/sitemap-evidence-preload.mjs scripts/sitemap-evidence-probe.mjs scripts/sitemap-evidence.test.mjs scripts/workflow-policy.test.mjs
 
       - name: Upload Playwright report
         if: always()
