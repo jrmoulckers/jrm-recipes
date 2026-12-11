@@ -453,7 +453,9 @@ async function reportCanonicalFormat(root) {
   if (report.length > 1024 * 1024) throw new FormatReportFault('oversize');
   try {
     for (const bytes of frames) {
-      if (writeSync(1, bytes) !== bytes.length) throw new FormatReportFault('output');
+      await new Promise((done, reject) => {
+        process.stdout.write(bytes, (error) => error ? reject(error) : done());
+      });
     }
   } catch {
     throw new FormatReportFault('output');
@@ -896,7 +898,20 @@ export function selectCandidates(backend, records, receipts) {
 export async function retain(root = repository) {
   const state = metadataRead(root, 'applicability.json');
   const actual = applicability(root);
-  if (!line(state).equals(line(actual))) fail('artifact_mismatch');
+  if (!line(state).equals(line(actual))) {
+    const fields = ['present', 'source', 'serverFiles', 'serverBytes', 'expandedBytes', 'artifact', 'selection'];
+    const changed = fields.filter((name) =>
+      !line(state?.[name] ?? null).equals(line(actual[name] ?? null)));
+    const observation = line({
+      event: 'recipe_create_artifact_binding',
+      changed: changed.length ? changed : ['descriptor_shape'],
+      expandedBefore: int(state?.expandedBytes, 1, limits.expanded) ? state.expandedBytes : null,
+      expandedAfter: actual.expandedBytes,
+    });
+    if (observation.length > limits.line || metadataBytes(root) + observation.length > limits.metadata) fail('truncated');
+    if (writeSync(1, observation) !== observation.length) fail('capture_failed');
+    fail('artifact_mismatch');
+  }
   const output = join(root, 'playwright-report', 'recipe-create-evidence');
   if (!actual.present) {
     writeOwned(root, join(output, 'summary.json'), line({

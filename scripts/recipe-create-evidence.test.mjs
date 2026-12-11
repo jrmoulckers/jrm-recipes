@@ -293,6 +293,19 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
     expect(existsSync(join(runDirectory(root), 'compiled.json'))).toBe(false);
   });
 
+  it('reports the changed immutable binding dimension before refusing server JavaScript corruption', () => {
+    const root = fixture();
+    const prepared = execute(script, ['prepare', root]);
+    expect(prepared.status, prepared.stderr).toBe(0);
+    put(root, '.next/server/chunks/1.js', "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{return 1;}};");
+    const result = execute(script, ['retain', root]);
+    expectRefusal(result, 'artifact_mismatch', 'server-JS-change-must-refuse');
+    const observation = result.stdout.split('\n').filter(Boolean).map((text) => JSON.parse(text))
+      .find((record) => record.event === 'recipe_create_artifact_binding');
+    expect(observation.changed).toContain('artifact');
+    expect(observation.changed).toContain('serverBytes');
+  });
+
   it.each(['partial', 'renamed', 'compiled-only'])('refuses the %s corrupted-positive input through prepare', (mode) => {
     const root = fixture(mode !== 'compiled-only');
     if (mode === 'partial') unlinkSync(join(root, 'src/server/recipes/create-ci-diagnostics.ts'));
@@ -460,6 +473,11 @@ export default class Companion {
     // Test-associated worker stderr is not admissible server phase evidence.
     expect(control.at(-1).records).toBe(0);
     expect(readFileSync(join(runDirectory(root), 'events.ndjson'))).toEqual(Buffer.alloc(0));
+    console.info(JSON.stringify({
+      event: 'recipe_create_companion_control', scope: 'worker',
+      stdoutBytes: Buffer.byteLength(stdout, 'utf8'), stderrBytes: Buffer.byteLength(stderr, 'utf8'),
+      perStreamBytesAndOrder: 'equal', serverPhaseRecords: 0,
+    }));
   }, 30_000);
 
   it.each(['schema', 'framing', 'partial', 'late', 'truncated', 'sink'])('keeps %s sticky beside valid selected evidence', async (mode) => {
