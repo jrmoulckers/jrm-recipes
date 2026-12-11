@@ -1,12 +1,21 @@
-import { fork } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { channel } from 'node:diagnostics_channel';
-import { closeSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { createServer, get } from 'node:http';
 import { createConnection, createServer as createTcpServer } from 'node:net';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request } from '@playwright/test';
-import { notifyCaptureFailure } from './sitemap-evidence.mjs';
+import { notifyCaptureFailure, ownedDirectory, scenarios } from './sitemap-evidence.mjs';
 
 const [mode, role] = process.argv.slice(2);
 const canary = 'sitemap-canary-';
@@ -58,6 +67,12 @@ async function serve() {
       });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
+  if (mode === 'worker-init') {
+    process.env.E2E_PORT = String(server.address().port);
+    process.env.SITEMAP_EVIDENCE_SCOPE = 'suite';
+    process.env.SITEMAP_EVIDENCE = '1';
+    await import(new URL('./sitemap-evidence-preload.mjs', import.meta.url).href);
+  }
   process.send({ port: server.address().port });
   process.once('message', () => {
     process.send({ requests }, () => {
@@ -80,7 +95,132 @@ async function serve() {
   });
 }
 
+async function workerInitialization() {
+  const root = ownedDirectory(process.env.SITEMAP_EVIDENCE_ROOT);
+  const prefix = join(dirname(root), basename(root));
+  const config = `${prefix}-config.mjs`;
+  const spec = `${prefix}.spec.mjs`;
+  const mutant = `${prefix}-preload.mjs`;
+  const claim = `${prefix}-claim`;
+  const bad = `${prefix}-bad-sink`;
+  const report = `${prefix}-results.json`;
+  const output = `${prefix}-output`;
+  const preload = new URL('./sitemap-evidence-preload.mjs', import.meta.url);
+  const source = readFileSync(preload, 'utf8');
+  const anchor = 'function install() {';
+  if (source.split(anchor).length !== 2) throw new Error('Synthetic preload anchor is not unique');
+  const injected = `${anchor}
+    if (typeof process.send === 'function' &&
+        /(?:^|[\\\\/])workerProcessEntry\\.js$/.test(process.argv[1] ?? '')) {
+      let first = false;
+      try {
+        const fd = claimOpen(${JSON.stringify(claim)}, 'wx');
+        claimClose(fd);
+        first = true;
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+      }
+      if (first) createWriter(${JSON.stringify(bad)}, 'suite');
+    }`;
+  writeFileSync(
+    mutant,
+    "import { openSync as claimOpen, closeSync as claimClose } from 'node:fs';\n" +
+      source
+        .replace(
+          "'./sitemap-evidence.mjs'",
+          JSON.stringify(new URL('./sitemap-evidence.mjs', import.meta.url).href),
+        )
+        .replace(anchor, injected),
+    { flag: 'wx' },
+  );
+  writeFileSync(bad, 'synthetic-not-a-directory', { flag: 'wx' });
+  const child = fork(fileURLToPath(import.meta.url), ['worker-init', 'server'], {
+    execArgv: [],
+    env: { ...process.env, NODE_OPTIONS: '', SITEMAP_EVIDENCE: '0' },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+  ownedChild = child;
+  let diagnosticBytes = 0;
+  const consume = (chunk) => {
+    diagnosticBytes += chunk.length;
+    if (diagnosticBytes > 64 * 1024) child.kill('SIGKILL');
+  };
+  child.stdout.on('data', consume);
+  child.stderr.on('data', consume);
+  const exited = once(child, 'exit');
+  try {
+    const [ready] = await once(child, 'message');
+    if (!Number.isInteger(ready.port)) throw new Error('Synthetic companion server is unavailable');
+    writeFileSync(
+      spec,
+      `import { test, expect } from '@playwright/test';
+       for (const name of ['first', 'second']) test(name, async ({ request }) => {
+         const response = await request.get('/sitemap.xml');
+         expect(response.status()).toBe(200);
+       });`,
+      { flag: 'wx' },
+    );
+    writeFileSync(
+      config,
+      `export default {
+        testDir: ${JSON.stringify(dirname(root))},
+        testMatch: ${JSON.stringify(basename(spec))},
+        fullyParallel: true, workers: 2, retries: 0, respectGitIgnore: false,
+        outputDir: ${JSON.stringify(output)},
+        reporter: [['json', { outputFile: ${JSON.stringify(report)} }]],
+        use: { baseURL: 'http://127.0.0.1:${ready.port}' }
+      };`,
+      { flag: 'wx' },
+    );
+    if (!process.env.npm_execpath) throw new Error('Run synthetic workers through pnpm');
+    const result = spawnSync(process.execPath, [
+      process.env.npm_execpath, 'exec', 'playwright', 'test', '--config', config,
+    ], {
+      env: {
+        ...process.env,
+        CI: '1',
+        SITEMAP_EVIDENCE: '1',
+        SITEMAP_EVIDENCE_SCOPE: 'suite',
+        E2E_PORT: String(ready.port),
+        NODE_OPTIONS: `--import=${pathToFileURL(mutant).href}`,
+      },
+      maxBuffer: 64 * 1024,
+      timeout: 20_000,
+    });
+    if (result.error || result.signal || result.status !== 0 || !existsSync(claim)) {
+      throw new Error('Synthetic two-worker execution did not pass');
+    }
+    writeFileSync(
+      join(root, 'controls.json'),
+      JSON.stringify({
+        schema: 1,
+        results: Object.fromEntries(scenarios.map((name) => [name, 'passed'])),
+        fault: null,
+      }),
+      { flag: 'wx' },
+    );
+    const received = once(child, 'message');
+    child.send('finish');
+    const [message] = await received;
+    const [childExit, childSignal] = await exited;
+    if (message.requests !== 2 || diagnosticBytes > 64 * 1024) {
+      throw new Error('Synthetic worker population did not serve both tests within its bounds');
+    }
+    return { statusCode: 200, errorCode: null, requests: 2, childExit, childSignal };
+  } finally {
+    for (const file of [config, spec, mutant, claim, bad]) {
+      if (existsSync(file)) unlinkSync(file);
+    }
+    if (existsSync(output)) {
+      const lastRun = join(output, '.last-run.json');
+      if (existsSync(lastRun)) unlinkSync(lastRun);
+      if (!readdirSync(output).length) rmdirSync(output);
+    }
+  }
+}
+
 async function probe() {
+  if (mode === 'worker-init') return workerInitialization();
   if (mode === 'closed-stderr') {
     closeSync(2);
     if (notifyCaptureFailure() !== 'notification-unavailable') {

@@ -281,6 +281,7 @@ function install() {
       guard(() => writer.fail('capture-failed')),
     );
   });
+  emit('process-ready');
 }
 
 if (process.env.SITEMAP_EVIDENCE === '1') {

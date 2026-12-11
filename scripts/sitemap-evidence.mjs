@@ -66,6 +66,7 @@ const faults = [
   'wiring-failed',
   'control-failed',
   'lifecycle-mismatch',
+  'missing-producer',
 ];
 const limitNames = [...Object.keys(limits), 'pending'];
 const integer = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -90,6 +91,7 @@ const request = { requestId: integer };
 const socket = { socketId: integer };
 const shapes = {
   'process-start': { node: version },
+  'process-ready': {},
   'process-exit': { exitCode: integer },
   'child-start': { childPid: integer },
   'child-exit': { childPid: integer, exitCode: nullable(integer), signal },
@@ -139,7 +141,9 @@ export function fault(code, hitLimit = null) {
 }
 
 export function validateEvent(event) {
-  if (!event || !Object.hasOwn(shapes, event.kind)) throw fault('invalid');
+  if (!event || typeof event.kind !== 'string' || !Object.hasOwn(shapes, event.kind)) {
+    throw fault('invalid');
+  }
   if (event.kind === 'capture-fault' && !Object.hasOwn(event, 'hitLimit')) {
     event = { ...event, hitLimit: null };
   }
@@ -151,6 +155,63 @@ export function validateEvent(event) {
     throw fault('invalid');
   }
   return event;
+}
+
+export function encodeSlotRecord(event, initial) {
+  event = validateEvent(event);
+  if (!initial) {
+    if (event.kind !== 'process-start' || event.sequence !== 1) throw fault('invalid');
+    return Buffer.from(`${JSON.stringify({ format: 'tuple-1', event })}\n`);
+  }
+  if (['schema', 'scope', 'pid', 'threadId'].some((key) => event[key] !== initial[key])) {
+    throw fault('invalid');
+  }
+  return Buffer.from(`${JSON.stringify([
+    event.kind,
+    event.ppid,
+    event.workerIndex,
+    event.sequence,
+    event.monoNs,
+    event.wallMs,
+    ...Object.keys(shapes[event.kind]).map((key) => event[key]),
+  ])}\n`);
+}
+
+export function decodeSlot(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.at(-1) !== 10) throw fault('invalid');
+  let encoded;
+  try {
+    encoded = buffer.toString('utf8').trimEnd().split('\n').map((line) => JSON.parse(line));
+  } catch {
+    throw fault('invalid');
+  }
+  const first = encoded[0];
+  if (!first || !Object.hasOwn(first, 'format')) return encoded.map(validateEvent);
+  if (first.format !== 'tuple-1' || Object.keys(first).sort().join(',') !== 'event,format') {
+    throw fault('invalid');
+  }
+  const initial = validateEvent(first.event);
+  if (initial.kind !== 'process-start' || initial.sequence !== 1) throw fault('invalid');
+  const rows = [initial];
+  for (const tuple of encoded.slice(1)) {
+    if (!Array.isArray(tuple) || !Object.hasOwn(shapes, tuple[0])) throw fault('invalid');
+    const keys = Object.keys(shapes[tuple[0]]);
+    if (tuple.length !== keys.length + 6) throw fault('invalid');
+    rows.push(validateEvent({
+      schema: initial.schema,
+      scope: initial.scope,
+      pid: initial.pid,
+      ppid: tuple[1],
+      threadId: initial.threadId,
+      workerIndex: tuple[2],
+      sequence: tuple[3],
+      monoNs: tuple[4],
+      wallMs: tuple[5],
+      kind: tuple[0],
+      ...Object.fromEntries(keys.map((key, index) => [key, tuple[index + 6]])),
+    }));
+  }
+  return rows;
 }
 
 export function ownedDirectory(name = 'ci-artifact/sitemap-evidence/run') {
@@ -244,8 +305,12 @@ export function createWriter(directory, scope) {
   let bytes = 0;
   let records = 0;
   let failed = false;
+  let initial;
   function append(kind, fields = {}, terminal = false, observed = clock()) {
     if (failed && !terminal) return;
+    if (!Object.hasOwn(shapes, kind) || Object.keys(fields).some((key) => !Object.hasOwn(shapes[kind], key))) {
+      throw fault('invalid');
+    }
     const worker = process.env.TEST_WORKER_INDEX;
     const event = validateEvent({
       schema: 1,
@@ -260,7 +325,7 @@ export function createWriter(directory, scope) {
       kind,
       ...fields,
     });
-    const buffer = Buffer.from(`${JSON.stringify(event)}\n`);
+    const buffer = encodeSlotRecord(event, initial);
     if (
       !terminal &&
       (records >= limits.records - 1 || bytes + buffer.length > limits.bytes - 1024)
@@ -276,6 +341,7 @@ export function createWriter(directory, scope) {
       written += count;
     }
     bytes += buffer.length;
+    if (!initial) initial = event;
     records++;
   }
   function fail(reason, hitLimit = null) {
@@ -353,16 +419,7 @@ export function inspectCapture(directory, scope) {
     const buffer = readOwned(join(directory, name), limits.bytes);
     bytes += buffer.length;
     if (!buffer.length || buffer.at(-1) !== 10) throw fault('invalid');
-    let rows;
-    try {
-      rows = buffer
-        .toString('utf8')
-        .trimEnd()
-        .split('\n')
-        .map((line) => validateEvent(JSON.parse(line)));
-    } catch {
-      throw fault('invalid');
-    }
+    const rows = decodeSlot(buffer);
     if (rows.length > limits.records) throw fault('truncated');
     if (
       rows[0].kind !== 'process-start' ||
@@ -389,6 +446,33 @@ export function inspectCapture(directory, scope) {
   }
   const events = all.filter((event) => event.scope === scope);
   const failed = events.find((event) => event.kind === 'capture-fault');
+  const ready = new Set(
+    events.filter((event) => event.kind === 'process-ready').map(processKey),
+  );
+  const starts = new Map(
+    events.filter((event) => event.kind === 'process-start').map((event) => [processKey(event), event]),
+  );
+  const initializedWorkers = new Set();
+  for (const event of events) {
+    if (
+      event.workerIndex !== null &&
+      event.threadId === 0 &&
+      ready.has(processKey(event)) &&
+      starts.get(processKey(event))?.workerIndex === null
+    ) {
+      initializedWorkers.add(event.workerIndex);
+    }
+  }
+  const relevantActors = new Map();
+  for (const event of events) {
+    if (
+      event.kind === 'request-socket' ||
+      event.kind === 'server-request' ||
+      (event.kind === 'socket-open' && event.side === 'server')
+    ) {
+      relevantActors.set(processKey(event), { pid: event.pid, threadId: event.threadId });
+    }
+  }
   const opens = events.filter((event) => event.kind === 'socket-open');
   const clients = opens.filter((event) => event.side === 'client');
   const selectedSockets = new Set(clients.map(socketKey));
@@ -398,8 +482,7 @@ export function inspectCapture(directory, scope) {
   const servers = new Set();
   const earliest = (rows) =>
     rows.reduce(
-      (chosen, event) =>
-        !chosen || BigInt(event.monoNs) < BigInt(chosen.monoNs) ? event : chosen,
+      (chosen, event) => (!chosen || BigInt(event.monoNs) < BigInt(chosen.monoNs) ? event : chosen),
       undefined,
     );
   const endFor = (opened) => {
@@ -490,6 +573,13 @@ export function inspectCapture(directory, scope) {
   const capture = {
     events: selected,
     output,
+    producerCoverage: {
+      initializedWorkers: [...initializedWorkers].sort((a, b) => a - b),
+      unreadyActors: [...relevantActors]
+        .filter(([key]) => !ready.has(key))
+        .map(([, actor]) => actor),
+      unsupportedThreads: [...relevantActors.values()].filter((actor) => actor.threadId !== 0),
+    },
     population: {
       slots: slots.length,
       slotPopulations,
@@ -564,7 +654,10 @@ function runProbe(mode, enabled, root, preloader) {
 }
 
 export function runControls(root, preloader = defaultPreload) {
-  if (preloader !== defaultPreload && !preloader.startsWith(join(repository, 'ci-artifact') + sep)) {
+  if (
+    preloader !== defaultPreload &&
+    !preloader.startsWith(join(repository, 'ci-artifact') + sep)
+  ) {
     throw fault('invalid');
   }
   const results = Object.fromEntries(scenarios.map((name) => [name, 'not-run']));
@@ -595,7 +688,7 @@ export function runControls(root, preloader = defaultPreload) {
       const capture = inspectCapture(root, mode);
       if (capture.output.includes('sitemap-canary-')) throw fault('control-failed');
       const has = (kind) => capture.events.some((event) => event.kind === kind);
-      if (!has('request-created') || !has('request-socket') || !has('socket-open')) {
+      if (!has('request-created') || !has('request-socket') || !has('socket-open') || !has('process-ready')) {
         throw fault('wiring-failed');
       }
       if (
@@ -664,18 +757,61 @@ export function runControls(root, preloader = defaultPreload) {
   return results;
 }
 
+function expectedWorkers(report) {
+  if (!report || !Array.isArray(report.suites)) throw fault('invalid');
+  const workers = new Set();
+  let unassigned = 0;
+  const walk = (suite) => {
+    if (
+      !suite ||
+      (Object.hasOwn(suite, 'specs') && !Array.isArray(suite.specs)) ||
+      (Object.hasOwn(suite, 'suites') && !Array.isArray(suite.suites))
+    ) {
+      throw fault('invalid');
+    }
+    for (const spec of suite.specs ?? []) {
+      if (!Array.isArray(spec.tests) || !spec.tests.length) throw fault('invalid');
+      for (const test of spec.tests) {
+        if (!Array.isArray(test.results)) throw fault('invalid');
+        if (!test.results.length) unassigned++;
+        for (const result of test.results) {
+          if (!Number.isSafeInteger(result.workerIndex) || result.workerIndex < -1) {
+            throw fault('unsupported');
+          }
+          if (result.workerIndex === -1) unassigned++;
+          else workers.add(result.workerIndex);
+        }
+      }
+    }
+    for (const child of suite.suites ?? []) walk(child);
+  };
+  for (const suite of report.suites) walk(suite);
+  if (!workers.size) throw fault('missing-producer');
+  return { workers: [...workers].sort((a, b) => a - b), unassigned };
+}
+
 export function retain(
   root,
   destination = join(repository, 'playwright-report', 'sitemap-evidence'),
+  reportFile = join(repository, 'playwright-report', 'results.json'),
 ) {
   const summary = {
     schema: 1,
     state: 'missing',
     audience: 'existing-public-repository-actions-readers',
     retention: 'existing-uploader-unchanged',
+    storage: 'lossless-tuples-1-with-explicit-sequence-and-clocks',
     runtime: { node: process.versions.node.split('.').map(Number), playwright: null },
     limits,
-    unknowns: ['exact-idle-age', 'kernel-reset-origin', 'unobserved-process-termination'],
+    unknowns: [
+      'exact-idle-age',
+      'kernel-reset-origin',
+      'unobserved-process-termination',
+      'unrelated-wrapper-initialization',
+      'undiscovered-thread-or-server-replacement',
+      'unobserved-concurrent-service-producer',
+      'fault-delivery-if-all-sinks-unavailable',
+    ],
   };
   let output = Buffer.alloc(0);
   let exitCode = 1;
@@ -720,6 +856,29 @@ export function retain(
     const capture = inspectCapture(root, 'suite');
     summary.population = capture.population;
     output = capture.output;
+    const reportBytes = readOwned(reportFile, limits.slots * limits.bytes);
+    let report;
+    try {
+      report = JSON.parse(reportBytes.toString('utf8'));
+    } catch {
+      throw fault('invalid');
+    }
+    const expected = expectedWorkers(report);
+    const observed = capture.producerCoverage.initializedWorkers;
+    const missing = expected.workers.filter((index) => !observed.includes(index));
+    summary.workerCoverage = {
+      expected: expected.workers,
+      initialized: observed,
+      missing,
+      unassignedResults: expected.unassigned,
+      unreadyActors: capture.producerCoverage.unreadyActors,
+      unsupportedThreads: capture.producerCoverage.unsupportedThreads,
+      scope: 'pinned-api-main-thread-workers-and-observed-service-actors',
+    };
+    if (capture.producerCoverage.unsupportedThreads.length) throw fault('unsupported');
+    if (missing.length || capture.producerCoverage.unreadyActors.length || expected.unassigned) {
+      throw fault('missing-producer');
+    }
     if (
       !capture.events.some(
         (event) => event.kind === 'client-response' && event.statusCode === 200,
@@ -772,7 +931,10 @@ export function main(mode) {
   }
   if (mode === 'retain') {
     const destination = basename(root).startsWith('test-') ? join(root, 'published') : undefined;
-    return retain(root, destination);
+    const report = basename(root).startsWith('test-')
+      ? join(root, '..', `${basename(root)}-results.json`)
+      : undefined;
+    return retain(root, destination, report);
   }
   throw fault('invalid');
 }

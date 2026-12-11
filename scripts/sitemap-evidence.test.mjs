@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import {
   mkdtempSync,
   chmodSync,
+  existsSync,
   readFileSync,
   readdirSync,
   rmdirSync,
@@ -16,6 +17,8 @@ import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   createWriter,
+  decodeSlot,
+  encodeSlotRecord,
   inspectCapture,
   limits,
   ownedDirectory,
@@ -27,6 +30,12 @@ import {
 
 const preload = resolve('scripts/sitemap-evidence-preload.mjs');
 const probe = resolve('scripts/sitemap-evidence-probe.mjs');
+function rawEvents(root) {
+  return readdirSync(root)
+    .filter((name) => /^slot-\d+\.ndjson$/.test(name))
+    .flatMap((name) => decodeSlot(readFileSync(join(root, name))));
+}
+
 function refusal(run, context = 'evidence') {
   try {
     run();
@@ -52,6 +61,8 @@ function temporary(run) {
       }
     }
     rmdirSync(root);
+    const report = join(root, '..', `${basename(root)}-results.json`);
+    if (existsSync(report)) unlinkSync(report);
   }
 }
 function execute(root, enabled, imported = preload, mode = 'normal') {
@@ -79,18 +90,213 @@ function execute(root, enabled, imported = preload, mode = 'normal') {
 }
 
 describe('bounded sitemap evidence', () => {
+  it('losslessly encodes dynamic worker/parent identities, clocks and explicit sequence', () => {
+    const initial = {
+      schema: 1,
+      scope: 'suite',
+      pid: 10,
+      ppid: 1,
+      threadId: 0,
+      workerIndex: null,
+      sequence: 1,
+      monoNs: '100',
+      wallMs: 1000,
+      kind: 'process-start',
+      node: [24, 22, 3],
+    };
+    const later = {
+      ...initial,
+      ppid: 2,
+      workerIndex: 7,
+      sequence: 2,
+      monoNs: '99',
+      wallMs: 998,
+      kind: 'request-socket',
+      requestId: 11,
+      socketId: 12,
+      sitemapOrdinal: 3,
+      reusedSocket: true,
+    };
+    delete later.node;
+    const first = encodeSlotRecord(initial);
+    const second = encodeSlotRecord(later, initial);
+    expect(decodeSlot(Buffer.concat([first, second]))).toEqual([initial, later]);
+    expect(decodeSlot(Buffer.from(`${JSON.stringify(initial)}\n${JSON.stringify(later)}\n`))).toEqual([
+      initial,
+      later,
+    ]);
+    const corrupted = JSON.parse(second.toString('utf8'));
+    corrupted.push('sitemap-canary-extra-field');
+    expect(() =>
+      decodeSlot(Buffer.concat([first, Buffer.from(`${JSON.stringify(corrupted)}\n`)])),
+    ).toThrow();
+    expect(() => encodeSlotRecord({ ...later, pid: 20 }, initial)).toThrow();
+    const skipped = { ...later, sequence: 17 };
+    const incomplete = Buffer.concat([first, encodeSlotRecord(skipped, initial)]);
+    expect(decodeSlot(incomplete)[1].sequence).toBe(17);
+    temporary((root) => {
+      writeFileSync(join(root, 'slot-0.ndjson'), incomplete);
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('invalid');
+    });
+  });
+
+  it('fits a fixed 500-socket lifecycle replay while a serialization-only legacy mutant exhausts bytes', () => {
+    temporary((root) => {
+      const source = readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8');
+      const start = source.indexOf('export function encodeSlotRecord(');
+      const end = source.indexOf('export function decodeSlot(', start);
+      expect(start).toBeGreaterThan(0);
+      expect(end).toBeGreaterThan(start);
+      const legacy = `export function encodeSlotRecord(event) {
+        return Buffer.from(JSON.stringify(validateEvent(event)) + '\\n');
+      }\n`;
+      const file = join(resolve(root, '..'), `${basename(root)}-encoder-mutant.mjs`);
+      writeFileSync(file, source.slice(0, start) + legacy + source.slice(end), { flag: 'wx' });
+      const run = (module, directory) => {
+        const code = `import * as api from ${JSON.stringify(pathToFileURL(module).href)};
+          import { readFileSync, readdirSync } from 'node:fs';
+          import { join } from 'node:path';
+          const root = ${JSON.stringify(directory)};
+          const writer = api.createWriter(root, 'suite');
+          writer.append('process-start', { node: process.versions.node.split('.').map(Number) });
+          for (let socketId = 1; socketId <= 500; socketId++) {
+            writer.append('socket-open', { socketId, side: 'server', family: 'ipv4',
+              servicePort: 3000, clientPort: 20000 + socketId });
+            writer.append('socket-end', { socketId });
+            writer.append('socket-close', { socketId, hadError: false });
+          }
+          writer.append('process-exit', { exitCode: 0 });
+          writer.close();
+          let state = 'complete';
+          try { api.inspectCapture(root, 'suite'); } catch (error) {
+            if (error.evidenceCode !== 'truncated' || error.hitLimit !== 'bytes') throw error;
+            state = 'truncated';
+          }
+          const slots = readdirSync(root).filter(name => /^slot-\\d+\\.ndjson$/.test(name));
+          if (slots.length !== 1) throw Error('Expected one saturation slot');
+          const bytes = readFileSync(join(root, slots[0]));
+          const rows = api.decodeSlot(bytes);
+          console.log(JSON.stringify({ state, bytes: bytes.length, records: rows.length,
+            sockets: rows.filter(row => row.kind === 'socket-open').length }));`;
+        const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+          encoding: 'utf8',
+          maxBuffer: limits.metadata,
+          timeout: 20_000,
+          env: { ...process.env, SITEMAP_EVIDENCE: '0' },
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.signal).toBeNull();
+        expect(result.status).toBe(0);
+        return JSON.parse(result.stdout);
+      };
+      try {
+        const compact = run(resolve('scripts/sitemap-evidence.mjs'), root);
+        expect(compact.state).toBe('complete');
+        expect(compact.records).toBe(1502);
+        expect(compact.sockets).toBe(500);
+        expect(compact.bytes).toBeLessThan(limits.bytes - 1024);
+        for (const name of readdirSync(root)) unlinkSync(join(root, name));
+        const flat = run(file, root);
+        expect(flat.state).toBe('truncated');
+        expect(flat.records).toBeLessThan(1502);
+        expect(flat.bytes).toBeLessThanOrEqual(limits.bytes);
+      } finally {
+        unlinkSync(file);
+      }
+    });
+  }, 20_000);
+
+  it('refuses one actual uninitialized worker alongside a valid worker and server', () => {
+    temporary((root) => {
+      expect(execute(root, false, preload, 'worker-init').requests).toBe(2);
+      const report = JSON.parse(
+        readFileSync(join(root, '..', `${basename(root)}-results.json`), 'utf8'),
+      );
+      const workers = new Set();
+      const walk = (suite) => {
+        for (const spec of suite.specs ?? []) {
+          for (const test of spec.tests) {
+            expect(test.results).toHaveLength(1);
+            expect(test.results[0].status).toBe('passed');
+            workers.add(test.results[0].workerIndex);
+          }
+        }
+        for (const child of suite.suites ?? []) walk(child);
+      };
+      for (const suite of report.suites) walk(suite);
+      expect(workers.size).toBe(2);
+      const invoke = (file) => {
+        const result = spawnSync(process.execPath, [file, 'retain'], {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            SITEMAP_EVIDENCE: '0',
+            SITEMAP_EVIDENCE_ROOT: relative(process.cwd(), root),
+          },
+          encoding: 'utf8',
+          maxBuffer: limits.metadata,
+          timeout: 20_000,
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.signal).toBeNull();
+        const directory = join(root, 'published');
+        return {
+          status: result.status,
+          summary: JSON.parse(readFileSync(join(directory, 'summary.json'), 'utf8')),
+          events: readFileSync(join(directory, 'events.ndjson')),
+        };
+      };
+      const clearPublication = () => {
+        unlinkSync(join(root, 'published', 'summary.json'));
+        unlinkSync(join(root, 'published', 'events.ndjson'));
+        rmdirSync(join(root, 'published'));
+      };
+      const actual = invoke(resolve('scripts/sitemap-evidence.mjs'));
+      expect(actual.status).toBe(1);
+      expect(actual.summary.state).toBe('missing-producer');
+      expect(actual.summary.workerCoverage.expected).toEqual([...workers].sort((a, b) => a - b));
+      expect(actual.summary.workerCoverage.initialized).toHaveLength(1);
+      expect(actual.summary.workerCoverage.missing).toHaveLength(1);
+      expect(actual.summary.population.clientRequests).toBeGreaterThan(0);
+      expect(actual.summary.population.serverArrivals).toBeGreaterThan(0);
+      expect(actual.events.length).toBeGreaterThan(0);
+      const digest = createHash('sha256').update(actual.events).digest('hex');
+      clearPublication();
+      const source = readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8');
+      const frame = "const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..');";
+      expect(source.split(frame)).toHaveLength(2);
+      const baseline = source.replace(frame, `const repository = ${JSON.stringify(process.cwd())};`);
+      const guard = /missing\.length\s*\|\|\s*/g;
+      expect([...baseline.matchAll(guard)]).toHaveLength(1);
+      const file = join(resolve(root, '..'), `${basename(root)}-retain.mjs`);
+      writeFileSync(file, baseline, { flag: 'wx' });
+      try {
+        const control = invoke(file);
+        expect(control.status).toBe(1);
+        expect(control.summary.state).toBe('missing-producer');
+        expect(createHash('sha256').update(control.events).digest('hex')).toBe(digest);
+        clearPublication();
+        writeFileSync(file, baseline.replace(guard, ''));
+        const mutant = invoke(file);
+        expect(mutant.status).toBe(0);
+        expect(mutant.summary.state).toBe('captured');
+        expect(mutant.summary.workerCoverage.missing).toHaveLength(1);
+        expect(createHash('sha256').update(mutant.events).digest('hex')).toBe(digest);
+      } finally {
+        unlinkSync(file);
+      }
+    });
+  }, 30_000);
+
   it('bounds server-only outstanding responses and releases finished and aborted responses', () => {
     for (const mode of ['server-cap', 'server-finish', 'server-close']) {
       temporary((root) => {
         const outcome = execute(root, false, preload, mode);
-        const events = readdirSync(root).flatMap((name) =>
-          readFileSync(join(root, name), 'utf8')
-            .trimEnd()
-            .split('\n')
-            .map((line) => JSON.parse(line)),
-        );
+        const events = rawEvents(root);
         expect(events.some((event) => event.kind === 'request-created')).toBe(false);
-        expect(events.filter((event) => event.kind === 'socket-open').length).toBeLessThanOrEqual(3);
+        expect(events.filter((event) => event.kind === 'socket-open').length).toBeLessThanOrEqual(
+          3,
+        );
         expect(events.length).toBeLessThan(limits.records);
         for (const name of readdirSync(root)) {
           expect(statSync(join(root, name)).size).toBeLessThan(limits.bytes - 1024);
@@ -98,9 +304,7 @@ describe('bounded sitemap evidence', () => {
         if (mode === 'server-cap') {
           expect(outcome.requests).toBe(258);
           expect(refusal(() => inspectCapture(root, 'normal'), mode)).toBe('truncated');
-          expect(
-            events.find((event) => event.kind === 'capture-fault')?.hitLimit,
-          ).toBe('requests');
+          expect(events.find((event) => event.kind === 'capture-fault')?.hitLimit).toBe('requests');
         } else {
           const expected = mode === 'server-close' ? 513 : 257;
           expect(outcome.requests).toBe(expected);
@@ -134,9 +338,7 @@ describe('bounded sitemap evidence', () => {
       try {
         expect(execute(root, false, file, 'server-cap').requests).toBe(258);
         inspectCapture(root, 'normal');
-        const events = readdirSync(root).flatMap((name) =>
-          readFileSync(join(root, name), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line)),
-        );
+        const events = rawEvents(root);
         expect(events.filter((event) => event.kind === 'server-request')).toHaveLength(258);
         expect(events.some((event) => event.kind === 'capture-fault')).toBe(false);
       } finally {
@@ -149,6 +351,12 @@ describe('bounded sitemap evidence', () => {
     temporary((root) => {
       const controls = runControls(root);
       expect(Object.values(controls).every((state) => state === 'passed')).toBe(true);
+      const slots = readdirSync(root).filter((name) => /^slot-\d+\.ndjson$/.test(name));
+      expect(slots.length).toBeGreaterThan(0);
+      for (const name of slots) {
+        const first = readFileSync(join(root, name), 'utf8').split('\n')[0];
+        expect(JSON.parse(first).format).toBe('tuple-1');
+      }
       for (const name of readdirSync(root)) {
         expect(
           readFileSync(join(root, name)).includes('sitemap-canary-'),
@@ -202,7 +410,7 @@ describe('bounded sitemap evidence', () => {
       writer.append('process-start', { node: [24, 22, 3] });
       writer.close();
       const path = join(root, readdirSync(root)[0]);
-      const baseline = JSON.parse(readFileSync(path, 'utf8'));
+      const baseline = decodeSlot(readFileSync(path))[0];
       expect(validateEvent(baseline)).toEqual(baseline);
       for (const corrupted of [
         { ...baseline, arbitrary: 'sitemap-canary-field' },
@@ -227,14 +435,38 @@ describe('bounded sitemap evidence', () => {
       writer.close();
       const path = join(root, readdirSync(root)[0]);
       expect(statSync(path).size).toBeLessThanOrEqual(limits.bytes);
-      const lines = readFileSync(path, 'utf8').trimEnd().split('\n').map(JSON.parse);
+      const lines = decodeSlot(readFileSync(path));
       expect(lines.length).toBeLessThanOrEqual(limits.records);
       expect(lines.at(-1)).toMatchObject({ kind: 'capture-fault', fault: 'truncated' });
-      expect(lines.at(-1).hitLimit).toBe('bytes');
+      expect(lines.at(-1).hitLimit).toBe('records');
       const { hitLimit, ...legacy } = lines.at(-1);
-      expect(hitLimit).toBe('bytes');
+      expect(hitLimit).toBe('records');
       expect(validateEvent(legacy).hitLimit).toBeNull();
       expect(() => validateEvent({ ...legacy, hitLimit: 'sitemap-canary-limit' })).toThrow();
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('truncated');
+    });
+    temporary((root) => {
+      const writer = createWriter(root, 'suite');
+      writer.append('process-start', { node: [24, 22, 3] });
+      for (let index = 0; index < limits.records; index++) {
+        writer.append(
+          'request-socket',
+          {
+            requestId: Number.MAX_SAFE_INTEGER,
+            socketId: Number.MAX_SAFE_INTEGER,
+            sitemapOrdinal: Number.MAX_SAFE_INTEGER,
+            reusedSocket: false,
+          },
+          false,
+          { monoNs: '999999999999999999999999', wallMs: Number.MAX_SAFE_INTEGER },
+        );
+      }
+      writer.close();
+      const path = join(root, readdirSync(root)[0]);
+      const rows = decodeSlot(readFileSync(path));
+      expect(rows.length).toBeLessThan(limits.records);
+      expect(rows.at(-1)).toMatchObject({ kind: 'capture-fault', fault: 'truncated', hitLimit: 'bytes' });
+      expect(statSync(path).size).toBeLessThanOrEqual(limits.bytes);
       expect(refusal(() => inspectCapture(root, 'suite'))).toBe('truncated');
     });
     temporary((root) => {
@@ -255,12 +487,7 @@ describe('bounded sitemap evidence', () => {
         execute(root, true, preload, mode);
         const reason = mode === 'unsupported' ? 'unsupported' : 'truncated';
         expect(refusal(() => inspectCapture(root, 'normal'), mode)).toBe(reason);
-        const events = readdirSync(root).flatMap((name) =>
-          readFileSync(join(root, name), 'utf8')
-            .trimEnd()
-            .split('\n')
-            .map((line) => JSON.parse(line)),
-        );
+        const events = rawEvents(root);
         expect(
           events.some((event) => event.kind === 'capture-fault' && event.fault === reason),
         ).toBe(true);
@@ -328,10 +555,7 @@ describe('bounded sitemap evidence', () => {
       expect(ambiguous.population.correlatedServerSockets).toBe(0);
       expect(ambiguous.events.some((event) => event.kind === 'server-request')).toBe(false);
       const path = join(root, readdirSync(root)[0]);
-      const rows = readFileSync(path, 'utf8')
-        .trimEnd()
-        .split('\n')
-        .map((line) => JSON.parse(line))
+      const rows = decodeSlot(readFileSync(path))
         .filter((event) => event.socketId !== 3)
         .map((event, index) => ({ ...event, sequence: index + 1 }));
       writeFileSync(path, rows.map((event) => JSON.stringify(event)).join('\n') + '\n');
@@ -347,7 +571,7 @@ describe('bounded sitemap evidence', () => {
       writer.append('process-start', { node: [24, 22, 3] });
       writer.close();
       const path = join(root, readdirSync(root)[0]);
-      const event = JSON.parse(readFileSync(path, 'utf8'));
+      const event = decodeSlot(readFileSync(path))[0];
       event.unexpected = 'sitemap-canary-publication';
       writeFileSync(path, `${JSON.stringify(event)}\n`);
       writeFileSync(
@@ -448,7 +672,11 @@ describe('bounded sitemap evidence', () => {
           ['process-start', 1, { node: [24, 22, 3] }],
           ['socket-open', 100, open(1, 'client')],
           ['request-created', 115, { requestId: 1 }],
-          ['request-socket', 120, { requestId: 1, socketId: 1, sitemapOrdinal: 1, reusedSocket: false }],
+          [
+            'request-socket',
+            120,
+            { requestId: 1, socketId: 1, sitemapOrdinal: 1, reusedSocket: false },
+          ],
           ['request-close', 150, { requestId: 1 }],
           ['socket-close', 170, { socketId: 1, hadError: false }],
         ]),
