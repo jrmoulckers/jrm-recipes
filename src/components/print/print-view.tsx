@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import {
   ArrowLeft,
   ChevronDown,
@@ -18,6 +18,11 @@ import { toast } from 'sonner';
 
 import { brand } from '~/config/brand';
 import { cn } from '~/lib/utils';
+import {
+  readRecipeCookingSelection,
+  type RecipeCookingSelection,
+} from '~/lib/recipe-cooking-selection';
+import { useUnitPrefsContext } from '~/components/recipe/unit-prefs-context';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { RecipeImage } from '~/components/recipe/recipe-image';
@@ -43,9 +48,11 @@ import {
   serializeRecipeMarkdown,
   serializeRecipePlainText,
   serializeShareCaption,
+  type IngredientAmountOptions,
 } from '~/components/print/export';
 import { useRecipeMeta } from '~/components/print/recipe-meta';
 import { PrintQr } from '~/components/print/qr-code';
+import { selectedPrintRecipe } from '~/components/print/selection';
 
 const FORMAT_ORDER = ['full', 'compact', 'card-4x6', 'card-3x5'] as const;
 
@@ -298,9 +305,11 @@ function TagRow({ recipe }: { recipe: PrintRecipe }) {
 function IngredientsList({
   ingredients,
   dense = false,
+  amountOptions,
 }: {
   ingredients: PrintRecipeIngredient[];
   dense?: boolean;
+  amountOptions?: IngredientAmountOptions;
 }) {
   const t = useTranslations('print');
   if (ingredients.length === 0) {
@@ -326,7 +335,7 @@ function IngredientsList({
           )}
           <ul className={cn('space-y-2', dense && 'space-y-1')}>
             {group.items.map((ingredient) => {
-              const amount = formatIngredientAmount(ingredient);
+              const amount = formatIngredientAmount(ingredient, amountOptions);
 
               return (
                 <li
@@ -438,10 +447,12 @@ function FullPage({
   recipe,
   url,
   shareUrl,
+  amountOptions,
 }: {
   recipe: PrintRecipe;
   url: string;
   shareUrl: string | null;
+  amountOptions?: IngredientAmountOptions;
 }) {
   const t = useTranslations('print');
   return (
@@ -491,7 +502,7 @@ function FullPage({
           <h2 className="font-display text-2xl font-bold tracking-tight print:text-xl print:text-black">
             {t('body.ingredients')}
           </h2>
-          <IngredientsList ingredients={recipe.ingredients} />
+          <IngredientsList ingredients={recipe.ingredients} amountOptions={amountOptions} />
         </section>
 
         <section className="heirloom-print-section space-y-4">
@@ -522,10 +533,12 @@ function CompactPage({
   recipe,
   url,
   shareUrl,
+  amountOptions,
 }: {
   recipe: PrintRecipe;
   url: string;
   shareUrl: string | null;
+  amountOptions?: IngredientAmountOptions;
 }) {
   const t = useTranslations('print');
   return (
@@ -549,7 +562,7 @@ function CompactPage({
             <h2 className="font-display text-xl font-bold print:text-base print:text-black">
               {t('body.ingredients')}
             </h2>
-            <IngredientsList ingredients={recipe.ingredients} dense />
+            <IngredientsList ingredients={recipe.ingredients} dense amountOptions={amountOptions} />
           </section>
 
           {recipe.notes && (
@@ -581,10 +594,12 @@ function IndexCard({
   recipe,
   url,
   shareUrl,
+  amountOptions,
 }: {
   recipe: PrintRecipe;
   url: string;
   shareUrl: string | null;
+  amountOptions?: IngredientAmountOptions;
 }) {
   const t = useTranslations('print');
   const meta = useRecipeMeta(recipe);
@@ -620,7 +635,7 @@ function IndexCard({
                   key={ingredient.id}
                   className="heirloom-print-ingredient text-xs leading-snug print:text-inherit"
                 >
-                  {formatIngredientLine(ingredient)}
+                  {formatIngredientLine(ingredient, amountOptions)}
                 </li>
               ))}
             </ul>
@@ -661,6 +676,22 @@ function IndexCard({
 
 export function PrintView({ recipe }: { recipe: PrintRecipe }) {
   const t = useTranslations('print');
+  const locale = useLocale();
+  const { prefs, customs } = useUnitPrefsContext();
+  const [storedSelection, setStoredSelection] = React.useState<{
+    recipeId: string;
+    selection: RecipeCookingSelection;
+  } | null>(null);
+  const selectionReady = storedSelection?.recipeId === recipe.id;
+  const selection = selectionReady ? storedSelection.selection : undefined;
+  const presentation = React.useMemo(
+    () => selectedPrintRecipe(recipe, selection ?? {}, prefs, customs),
+    [recipe, selection, prefs, customs],
+  );
+  const amountOptions =
+    selection?.servings != null || selection?.system != null
+      ? { unitPrecision: true, locale }
+      : undefined;
   const [format, setFormat] = React.useState<PrintFormat>('full');
   const [largePrint, setLargePrint] = React.useState(false);
   const [canNativeShare, setCanNativeShare] = React.useState(false);
@@ -689,6 +720,13 @@ export function PrintView({ recipe }: { recipe: PrintRecipe }) {
   React.useEffect(() => {
     setCanNativeShare(typeof navigator.share === 'function');
   }, []);
+
+  React.useEffect(() => {
+    setStoredSelection({
+      recipeId: recipe.id,
+      selection: readRecipeCookingSelection(recipe.id),
+    });
+  }, [recipe.id]);
 
   async function copyToClipboard(text: string, successMessage: string) {
     if (!navigator.clipboard) {
@@ -761,7 +799,12 @@ export function PrintView({ recipe }: { recipe: PrintRecipe }) {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" onClick={() => window.print()} className="shrink-0">
+              <Button
+                type="button"
+                disabled={!selectionReady}
+                onClick={() => window.print()}
+                className="shrink-0"
+              >
                 <Printer /> {t('actions.print')}
               </Button>
               <Button
@@ -892,15 +935,36 @@ export function PrintView({ recipe }: { recipe: PrintRecipe }) {
 
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 print:block print:max-w-none print:p-0">
         <div
+          aria-busy={!selectionReady}
           className={cn(
             'heirloom-print-document mx-auto rounded-3xl border border-border bg-card p-6 shadow-token-lg sm:p-8 print:bg-white print:text-black',
             previewClass(format),
           )}
         >
-          {format === 'full' && <FullPage recipe={recipe} url={url} shareUrl={shareUrl} />}
-          {format === 'compact' && <CompactPage recipe={recipe} url={url} shareUrl={shareUrl} />}
-          {format === 'card-4x6' && <IndexCard recipe={recipe} url={url} shareUrl={shareUrl} />}
-          {format === 'card-3x5' && <IndexCard recipe={recipe} url={url} shareUrl={shareUrl} />}
+          {format === 'full' && (
+            <FullPage
+              recipe={presentation}
+              url={url}
+              shareUrl={shareUrl}
+              amountOptions={amountOptions}
+            />
+          )}
+          {format === 'compact' && (
+            <CompactPage
+              recipe={presentation}
+              url={url}
+              shareUrl={shareUrl}
+              amountOptions={amountOptions}
+            />
+          )}
+          {(format === 'card-4x6' || format === 'card-3x5') && (
+            <IndexCard
+              recipe={presentation}
+              url={url}
+              shareUrl={shareUrl}
+              amountOptions={amountOptions}
+            />
+          )}
         </div>
       </main>
     </div>

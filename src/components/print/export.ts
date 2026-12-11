@@ -98,21 +98,37 @@ export function formatTimerLabel(seconds: number): string {
   return `${formatMinutes(minutes)} ${remainder} sec`;
 }
 
-export function formatIngredientAmount(ingredient: PrintRecipeIngredient): string {
-  const unit = displayUnit(ingredient.unit, ingredient.quantityMax ?? ingredient.quantity);
+export type IngredientAmountOptions = {
+  unitPrecision?: boolean;
+  locale?: string;
+};
+
+export function formatIngredientAmount(
+  ingredient: PrintRecipeIngredient,
+  options: IngredientAmountOptions = {},
+): string {
+  const unit = displayUnit(
+    ingredient.unit,
+    ingredient.quantityMax ?? ingredient.quantity,
+    options.locale,
+  );
+  const quantityUnit = options.unitPrecision ? ingredient.unit : undefined;
 
   if (ingredient.quantity == null) return unit;
 
   const quantity =
     ingredient.quantityMax != null
-      ? `${formatQuantity(ingredient.quantity)}–${formatQuantity(ingredient.quantityMax)}`
-      : formatQuantity(ingredient.quantity);
+      ? `${formatQuantity(ingredient.quantity, quantityUnit, options.locale)}–${formatQuantity(ingredient.quantityMax, quantityUnit, options.locale)}`
+      : formatQuantity(ingredient.quantity, quantityUnit, options.locale);
 
   return [quantity, unit].filter(Boolean).join(' ');
 }
 
-export function formatIngredientLine(ingredient: PrintRecipeIngredient): string {
-  const amount = formatIngredientAmount(ingredient);
+export function formatIngredientLine(
+  ingredient: PrintRecipeIngredient,
+  options: IngredientAmountOptions = {},
+): string {
+  const amount = formatIngredientAmount(ingredient, options);
   const note = ingredient.note ? `. ${ingredient.note}` : '';
   const optional = ingredient.optional ? ' (optional)' : '';
 

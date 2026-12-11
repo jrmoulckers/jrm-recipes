@@ -5,6 +5,10 @@ import { useState, type ComponentProps, type ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 
 import { IntlWrapper } from '~/test/intl';
+import { formatIngredientAmount } from '~/components/print/export';
+import { selectedPrintRecipe } from '~/components/print/selection';
+import type { PrintRecipe } from '~/components/print/types';
+import type { UnitPrefs } from '~/lib/units';
 import deMessages from '~/messages/de.json';
 import ar from '~/messages/ar.json';
 import en from '~/messages/en.json';
@@ -93,6 +97,84 @@ const ingredients = [
     optional: false,
   },
 ];
+
+describe('IngredientsPanel and selected print primary amounts (#1215)', () => {
+  const parityIngredients = [
+    { ...ingredients[0]!, id: 'range', quantity: 2, quantityMax: 3, unit: 'cup', item: 'water' },
+    { ...ingredients[0]!, id: 'salt', quantity: 1, unit: 'tsp', item: 'salt' },
+    { ...ingredients[0]!, id: 'unknown', quantity: 2, unit: 'handful', item: 'herbs' },
+    { ...ingredients[0]!, id: 'empty', quantity: null, unit: null, item: 'garnish' },
+    { ...ingredients[0]!, id: 'custom', quantity: 4, quantityMax: 8, unit: 'scoop' },
+  ];
+  const customs = [{ name: 'scoop', dimension: 'mass', baseUnit: 'g', baseAmount: 100 }] as const;
+  const authored: PrintRecipe = {
+    id: 'parity',
+    slug: 'parity',
+    title: 'Primary amount parity',
+    description: null,
+    coverImageUrl: null,
+    coverImageAlt: null,
+    visibility: 'public',
+    servings: 4,
+    servingsNoun: null,
+    prepMinutes: null,
+    cookMinutes: null,
+    totalMinutes: null,
+    difficulty: null,
+    cuisine: null,
+    cuisines: [],
+    sourceName: null,
+    sourceUrl: null,
+    notes: null,
+    author: null,
+    ingredients: parityIngredients,
+    steps: [],
+    tags: [],
+  };
+  it.each(['original', 'us', 'metric', 'grams'] as const)(
+    'preserves %s range, scalar, null, unsupported and custom-unit primary labels',
+    (system) => {
+      for (const prefs of [
+        undefined,
+        { defaultSystem: 'us', autoConvert: false, volumeUnit: 'ml', massUnit: 'g' },
+      ] satisfies (UnitPrefs | undefined)[]) {
+        const { container, unmount } = render(
+          <IngredientsPanel
+            ingredients={parityIngredients}
+            baseServings={4}
+            servingsNoun={null}
+            unitPrefs={prefs}
+            customUnits={customs}
+            controls={{
+              servings: 6,
+              onServingsChange: vi.fn(),
+              system,
+              onSystemChange: vi.fn(),
+              checked: new Set(),
+              onToggleChecked: vi.fn(),
+            }}
+          />,
+        );
+        const selected = selectedPrintRecipe(authored, { servings: 6, system }, prefs, customs);
+        for (const ingredient of selected.ingredients) {
+          const row = container.querySelector(`#ingredient-${ingredient.id}`);
+          expect(row, `Detail ingredient ${ingredient.id} must be rendered`).not.toBeNull();
+          const amount = row!.querySelector('span.font-semibold');
+          if (ingredient.quantity != null) {
+            expect(amount, `Detail amount ${ingredient.id} must be rendered`).not.toBeNull();
+          }
+          const label = amount?.textContent?.trim() ?? '';
+          expect(label).toBe(
+            formatIngredientAmount(ingredient, { unitPrecision: true, locale: 'en' }),
+          );
+        }
+        expect(selected.ingredients[3]?.quantity).toBeNull();
+        expect(selected.ingredients[2]).toMatchObject({ quantity: 3, unit: 'handful' });
+        unmount();
+      }
+    },
+  );
+});
 
 describe('IngredientsPanel piece-count drafts', () => {
   const pieceIngredients = [
