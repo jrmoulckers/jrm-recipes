@@ -26,6 +26,7 @@ const ownedConnections = [];
 
 async function serve() {
   let requests = 0;
+  let closedConnections = 0;
   const abortSockets = new WeakSet();
   const raw = ['no-arrival', 'unhandled', 'socket-cap', 'request-cap'].includes(mode);
   const server = raw
@@ -47,6 +48,10 @@ async function serve() {
       })
     : createServer((incoming, response) => {
         requests++;
+        if (mode === 'server-bytes' && !abortSockets.has(incoming.socket)) {
+          abortSockets.add(incoming.socket);
+          incoming.socket.once('close', () => process.send({ closed: ++closedConnections }));
+        }
         if (mode === 'server-cap' && requests > 1) {
           if (requests === 258) process.send({ received: 257 });
           return;
@@ -274,6 +279,16 @@ async function probe() {
   if (!Number.isInteger(ready.port)) throw new Error('Synthetic server did not announce a port');
   process.env.E2E_PORT = String(ready.port);
   if (mode === 'server-bytes') {
+    let serverClosed = 0;
+    child.on('message', (message) => {
+      if (message.closed !== undefined) {
+        if (message.closed !== serverClosed + 1) throw new Error('Synthetic close acknowledgement differs');
+        serverClosed = message.closed;
+      }
+    });
+    const waitForServerClose = async (count) => {
+      while (serverClosed < count) await once(child, 'message');
+    };
     const client = fork(fileURLToPath(import.meta.url), [mode, 'hot-client'], {
       env: { ...process.env, SITEMAP_EVIDENCE: '1' },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -291,6 +306,7 @@ async function probe() {
       if (result.status !== 200) throw new Error('Synthetic sentinel request failed');
     };
     await sentinel();
+    await waitForServerClose(1);
     for (let index = 0; index < 740; index++) {
       await new Promise((fulfill, reject) => {
         get(`http://127.0.0.1:${ready.port}/sitemap.xml`, (response) => {
@@ -306,11 +322,14 @@ async function probe() {
           });
         }).once('error', reject);
       });
+      await waitForServerClose(index + 2);
     }
     await sentinel();
+    await waitForServerClose(742);
     client.send('finish');
     const [clientCode, clientSignal] = await clientExit;
-    if (clientCode !== 0 || clientSignal !== null) throw new Error('Synthetic sentinel process failed');
+    if (clientCode !== 0 || clientSignal !== null)
+      throw new Error('Synthetic sentinel process failed');
     const received = once(child, 'message');
     child.send('finish');
     const [message] = await received;

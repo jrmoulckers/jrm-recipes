@@ -98,113 +98,207 @@ function execute(root, enabled, imported = preload, mode = 'normal', extra = {})
 describe('bounded sitemap evidence', () => {
   it('validates committed chains, missing tails, PID reuse and local-finalization unknowns', () => {
     temporary((root) => {
-      const writer = createWriter(root,'suite');
-      writer.append('process-start',{node:[24,22,3]});
+      const writer = createWriter(root, 'suite');
+      writer.append('process-start', { node: [24, 22, 3] });
       writer.append('process-ready');
-      for(let id=1;id<=3000;id++) {
-        writer.append('socket-open',{socketId:id,side:'server',family:'ipv4',servicePort:3000,clientPort:20000+id});
-        writer.append('socket-end',{socketId:id});
-        writer.append('socket-close',{socketId:id,hadError:false});
+      for (let id = 1; id <= 3000; id++) {
+        writer.append('socket-open', {
+          socketId: id,
+          side: 'server',
+          family: 'ipv4',
+          servicePort: 3000,
+          clientPort: 20000 + id,
+        });
+        writer.append('socket-end', { socketId: id });
+        writer.append('socket-close', { socketId: id, hadError: false });
       }
-      writer.append('process-exit',{exitCode:0});
+      writer.append('process-exit', { exitCode: 0 });
       writer.close();
-      const files=readdirSync(root).sort((a,b)=>decodeSlot(readFileSync(join(root,a)))[0].sequence-decodeSlot(readFileSync(join(root,b)))[0].sequence);
+      const files = readdirSync(root).sort(
+        (a, b) =>
+          decodeSlot(readFileSync(join(root, a)))[0].sequence -
+          decodeSlot(readFileSync(join(root, b)))[0].sequence,
+      );
       expect(files.length).toBeGreaterThan(1);
-      const snapshot=new Map(files.map(name=>[name,readFileSync(join(root,name))]));
-      const restore=()=>{
-        for(const name of readdirSync(root)) unlinkSync(join(root,name));
-        for(const [name,bytes] of snapshot) writeFileSync(join(root,name),bytes);
+      const snapshot = new Map(files.map((name) => [name, readFileSync(join(root, name))]));
+      const restore = () => {
+        for (const name of readdirSync(root)) unlinkSync(join(root, name));
+        for (const [name, bytes] of snapshot) writeFileSync(join(root, name), bytes);
       };
-      const edit=(name,change)=>{
-        const rows=readFileSync(join(root,name),'utf8').trimEnd().split('\n').map(line=>JSON.parse(line));
+      const edit = (name, change) => {
+        const rows = readFileSync(join(root, name), 'utf8')
+          .trimEnd()
+          .split('\n')
+          .map((line) => JSON.parse(line));
         change(rows);
-        writeFileSync(join(root,name),rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+        writeFileSync(join(root, name), rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
       };
-      const baseline=inspectCapture(root,'suite');
+      const baseline = inspectCapture(root, 'suite');
       expect(baseline.population.scopedEvents).toBe(9003);
       expect(baseline.population.localFinalizationUnknown).toEqual([]);
-      for(const missing of [files[1],files.at(-1)]) {
-        unlinkSync(join(root,missing));
-        expect(refusal(()=>inspectCapture(root,'suite'))).toBe('incomplete-chain');
+      for (const missing of [files[1], files.at(-1)]) {
+        unlinkSync(join(root, missing));
+        expect(refusal(() => inspectCapture(root, 'suite'))).toBe('incomplete-chain');
         restore();
       }
-      edit(files[1],rows=>{rows[0].previous.digest='0'.repeat(64);});
-      expect(refusal(()=>inspectCapture(root,'suite'))).toBe('incomplete-chain');
+      edit(files[1], (rows) => {
+        rows[0].previous.digest = '0'.repeat(64);
+      });
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('incomplete-chain');
       restore();
-      edit(files[0],rows=>{rows.at(-1).slot=Number(files[0].match(/\d+/)[0]);});
-      expect(refusal(()=>inspectCapture(root,'suite'))).toBe('incomplete-chain');
+      edit(files[0], (rows) => {
+        rows.at(-1).slot = Number(files[0].match(/\d+/)[0]);
+      });
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('incomplete-chain');
       restore();
-      writeFileSync(join(root,'slot-63.ndjson'),snapshot.get(files[1]));
-      expect(refusal(()=>inspectCapture(root,'suite'))).toBe('incomplete-chain');
+      writeFileSync(join(root, 'slot-63.ndjson'), snapshot.get(files[1]));
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('incomplete-chain');
       restore();
-      writeFileSync(join(root,'slot-63.ndjson'),'');
-      expect(refusal(()=>inspectCapture(root,'suite'))).toBe('incomplete-chain');
+      writeFileSync(join(root, 'slot-63.ndjson'), '');
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('incomplete-chain');
       restore();
-      writeFileSync(join(root,files.at(-1)),'{"format":"part-1"');
-      expect(refusal(()=>inspectCapture(root,'suite'))).toBe('incomplete-chain');
+      writeFileSync(join(root, files.at(-1)), '{"format":"part-1"');
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('incomplete-chain');
       restore();
-      writeFileSync(join(root,files.at(-1)),Buffer.concat([
-        snapshot.get(files.at(-1)),Buffer.from('{"partial":'),
-      ]));
-      expect(refusal(()=>inspectCapture(root,'suite'))).toBe('incomplete-chain');
+      writeFileSync(
+        join(root, files.at(-1)),
+        Buffer.concat([snapshot.get(files.at(-1)), Buffer.from('{"partial":')]),
+      );
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('incomplete-chain');
       restore();
-      edit(files.at(-1),rows=>{rows.pop();});
-      expect(refusal(()=>inspectCapture(root,'suite'))).toBe('incomplete-chain');
+      edit(files.at(-1), (rows) => {
+        rows.pop();
+      });
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('incomplete-chain');
       restore();
-      edit(files.at(-1),rows=>{rows.pop();rows.pop();});
-      const first=decodeSlot(snapshot.get(files[0]))[0];
-      const parent={...first,pid:first.pid+100000,kind:'process-start'};
-      writeFileSync(join(root,'slot-63.ndjson'),JSON.stringify(parent)+'\n'+JSON.stringify({
-        ...parent,sequence:2,kind:'child-exit',childPid:first.pid,exitCode:null,signal:'SIGTERM',node:undefined,
-      })+'\n');
-      expect(inspectCapture(root,'suite').population.localFinalizationUnknown)
-        .toEqual([{pid:first.pid,threadId:first.threadId,stream:Number(files[0].match(/\d+/)[0])}]);
+      edit(files.at(-1), (rows) => {
+        rows.pop();
+        rows.pop();
+      });
+      const first = decodeSlot(snapshot.get(files[0]))[0];
+      const parent = { ...first, pid: first.pid + 100000, kind: 'process-start' };
+      writeFileSync(
+        join(root, 'slot-63.ndjson'),
+        JSON.stringify(parent) +
+          '\n' +
+          JSON.stringify({
+            ...parent,
+            sequence: 2,
+            kind: 'child-exit',
+            childPid: first.pid,
+            exitCode: null,
+            signal: 'SIGTERM',
+            node: undefined,
+          }) +
+          '\n',
+      );
+      expect(inspectCapture(root, 'suite').population.localFinalizationUnknown).toEqual([
+        { pid: first.pid, threadId: first.threadId, stream: Number(files[0].match(/\d+/)[0]) },
+      ]);
       restore();
-      const duplicate=createWriter(root,'suite');
-      duplicate.append('process-start',{node:[24,22,3]});
+      const duplicate = createWriter(root, 'suite');
+      duplicate.append('process-start', { node: [24, 22, 3] });
       duplicate.close();
-      expect(refusal(()=>inspectCapture(root,'suite'))).toBe('invalid');
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('invalid');
     });
   });
 
   it('keeps continuation faults sticky and reports global exhaustion rather than overwriting parts', () => {
-    temporary((root)=>{
-      const writer=createWriter(root,'suite');
-      writer.append('process-start',{node:[24,22,3]});
-      for(let index=0;index<6000;index++) writer.append('request-created',{requestId:index});
+    temporary((root) => {
+      const writer = createWriter(root, 'suite');
+      writer.append('process-start', { node: [24, 22, 3] });
+      for (let index = 0; index < 6000; index++)
+        writer.append('request-created', { requestId: index });
       expect(readdirSync(root).length).toBeGreaterThan(1);
       writer.fail('capture-failed');
-      const before=readdirSync(root).length;
-      writer.append('request-created',{requestId:99999});
+      const before = readdirSync(root).length;
+      writer.append('request-created', { requestId: 99999 });
       writer.close();
       expect(readdirSync(root)).toHaveLength(before);
-      expect(refusal(()=>inspectCapture(root,'suite'))).toBe('capture-failed');
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('capture-failed');
     });
-    temporary((root)=>{
-      const writer=createWriter(root,'suite');
-      writer.append('process-start',{node:[24,22,3]});
-      const initial=rawEvents(root)[0];
-      for(let slot=1;slot<limits.slots;slot++) writeFileSync(join(root,`slot-${slot}.ndjson`),
-        JSON.stringify({...initial,pid:1000000+slot})+'\n');
-      for(let index=0;index<6000;index++) writer.append('request-created',{requestId:index});
+    temporary((root) => {
+      const writer = createWriter(root, 'suite');
+      writer.append('process-start', { node: [24, 22, 3] });
+      const initial = rawEvents(root)[0];
+      for (let slot = 1; slot < limits.slots; slot++)
+        writeFileSync(
+          join(root, `slot-${slot}.ndjson`),
+          JSON.stringify({ ...initial, pid: 1000000 + slot }) + '\n',
+        );
+      for (let index = 0; index < 6000; index++)
+        writer.append('request-created', { requestId: index });
       writer.close();
-      expect(readdirSync(root).filter(name=>/^slot-/.test(name))).toHaveLength(64);
-      expect(rawEvents(root).some(row=>row.kind==='capture-fault'&&row.hitLimit==='slots')).toBe(true);
-      expect(refusal(()=>inspectCapture(root,'suite'))).toBe('truncated');
+      expect(readdirSync(root).filter((name) => /^slot-/.test(name))).toHaveLength(64);
+      expect(
+        rawEvents(root).some((row) => row.kind === 'capture-fault' && row.hitLimit === 'slots'),
+      ).toBe(true);
+      expect(refusal(() => inspectCapture(root, 'suite'))).toBe('truncated');
     });
   });
 
   it('refuses actual reservation/seal/header failures while retaining the written logical prefix', () => {
     const mutations = [
-      ["write(frame({ seal: 'next', slot: next.slot, sequence: sequence + 1 }));",
-        "throw fault('capture-failed');"],
+      [
+        "write(frame({ seal: 'next', slot: next.slot, sequence: sequence + 1 }));",
+        "throw fault('capture-failed');",
+      ],
       ['if (continuePart()) {', "if (continuePart()) { throw fault('capture-failed');"],
     ];
-    for (const [anchor,replacement] of mutations) temporary((root)=>{
+    for (const [anchor, replacement] of mutations)
+      temporary((root) => {
+        const source = readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8');
+        expect(source.split(anchor)).toHaveLength(2);
+        const file = join(resolve(root, '..'), `${basename(root)}-boundary.mjs`);
+        writeFileSync(file, source.replace(anchor, replacement), { flag: 'wx' });
+        const code = `import {createWriter} from ${JSON.stringify(pathToFileURL(file).href)};
+        const writer=createWriter(${JSON.stringify(root)},'suite');
+        writer.append('process-start',{node:[24,22,3]});
+        for(let index=0;index<6000;index++)writer.append('request-created',{requestId:index});
+        writer.close();`;
+        try {
+          const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+            encoding: 'utf8',
+            maxBuffer: limits.metadata,
+            timeout: 20_000,
+          });
+          expect(result.error).toBeUndefined();
+          expect(result.status).toBe(0);
+          try {
+            inspectCapture(root, 'suite');
+            throw new Error('Boundary fault was not refused');
+          } catch (error) {
+            expect(error.evidenceCode).toBe('capture-failed');
+            expect(error.capture.population.scopedEvents).toBeGreaterThan(1);
+          }
+        } finally {
+          unlinkSync(file);
+        }
+      });
+  });
+
+  it('preserves known capture-failed after real short writes of successor headers and seals', () => {
+    for (const stage of ['header','seal','control']) temporary((root)=>{
       const source=readFileSync(resolve('scripts/sitemap-evidence.mjs'),'utf8');
+      const anchor='const repository =';
       expect(source.split(anchor)).toHaveLength(2);
-      const file=join(resolve(root,'..'),`${basename(root)}-boundary.mjs`);
-      writeFileSync(file,source.replace(anchor,replacement),{flag:'wx'});
+      expect(source.split('  writeSync,')).toHaveLength(2);
+      const injection=`let shortened=false; let failNext=false;
+        function writeSync(fd,buffer,offset,length) {
+          if(failNext) { failNext=false; throw Error('Synthetic partial-write failure'); }
+          const text=buffer.toString('utf8');
+          const selected=${JSON.stringify(stage)}==='header'
+            ? text.startsWith('{"format":"part-1"') && text.includes('"part":1')
+            : ${JSON.stringify(stage)}==='seal' && text.startsWith('{"seal":"next"');
+          if(!shortened && selected) {
+            shortened=true; failNext=true; return actualWriteSync(fd,buffer,offset,7);
+          }
+          return actualWriteSync(fd,buffer,offset,length);
+        }
+        ${anchor}`;
+      const file=join(resolve(root,'..'),`${basename(root)}-short-write.mjs`);
+      writeFileSync(file,source.replace('  writeSync,','  writeSync as actualWriteSync,')
+        .replace(anchor,injection),{flag:'wx'});
       const code=`import {createWriter} from ${JSON.stringify(pathToFileURL(file).href)};
         const writer=createWriter(${JSON.stringify(root)},'suite');
         writer.append('process-start',{node:[24,22,3]});
@@ -216,93 +310,211 @@ describe('bounded sitemap evidence', () => {
         });
         expect(result.error).toBeUndefined();
         expect(result.status).toBe(0);
-        try {inspectCapture(root,'suite');throw new Error('Boundary fault was not refused');}
-        catch(error) {
-          expect(error.evidenceCode).toBe('capture-failed');
-          expect(error.capture.population.scopedEvents).toBeGreaterThan(1);
+        const markers=readdirSync(root).filter(name=>/^fault-/.test(name));
+        if(stage==='control') {
+          expect(markers).toHaveLength(0);
+          expect(inspectCapture(root,'suite').population.scopedEvents).toBe(6001);
+        } else {
+          expect(markers).toHaveLength(1);
+          expect(JSON.parse(readFileSync(join(root,markers[0]),'utf8')).fault).toBe('capture-failed');
+          expect(refusal(()=>inspectCapture(root,'suite'))).toBe('capture-failed');
+          expect(readdirSync(root).filter(name=>/^slot-/.test(name)).length).toBeGreaterThan(1);
         }
       } finally {unlinkSync(file);}
     });
   });
 
   it('continues one real hot-server BYTE stream and selects its earliest and post-boundary sentinels', () => {
-    temporary((root) => temporary((oldRoot) => {
-      const base = join(resolve(root, '..'), basename(root));
-      const old = `${base}-old.mjs`;
-      const adapter = `${base}-adapter.mjs`;
-      const imported = `${base}-preload.mjs`;
-      const core = pathToFileURL(resolve('scripts/sitemap-evidence.mjs')).href;
-      writeFileSync(old, withoutContinuations(readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8')), { flag: 'wx' });
-      writeFileSync(adapter, `export * from ${JSON.stringify(core)};
+    for (const dropAfterResponse of [false, true]) {
+    temporary((root) =>
+      temporary((oldRoot) => {
+        const base = join(resolve(root, '..'), basename(root));
+        const old = `${base}-old.mjs`;
+        const adapter = `${base}-adapter.mjs`;
+        const imported = `${base}-preload.mjs`;
+        const expectedPrefix = `${base}-expected-`;
+        const expectedFiles = [];
+        const core = pathToFileURL(resolve('scripts/sitemap-evidence.mjs')).href;
+        writeFileSync(
+          old,
+          withoutContinuations(readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8')),
+          { flag: 'wx' },
+        );
+        writeFileSync(
+          adapter,
+          `export * from ${JSON.stringify(core)};
         import * as real from ${JSON.stringify(core)};
         import * as old from ${JSON.stringify(pathToFileURL(old).href)};
+        import { openSync, writeSync, closeSync } from 'node:fs';
+        import { threadId } from 'node:worker_threads';
         export function createWriter(root, scope) {
           const a = real.createWriter(root, scope);
           const b = old.createWriter(real.ownedDirectory(process.env.SITEMAP_EVIDENCE_COMPARE_ROOT), scope);
+          const fd = openSync(${JSON.stringify(expectedPrefix)} + process.pid + '.ndjson', 'wx');
+          let sequence = 0;
+          let bytes = 0;
           return {
             get failed() { return a.failed; },
             append(kind, fields, terminal = false, observed = real.clock()) {
-              a.append(kind, fields, terminal, observed); b.append(kind, fields, terminal, observed);
+              const event = real.validateEvent({schema:1,scope,pid:process.pid,ppid:process.ppid,
+                threadId,workerIndex:process.env.TEST_WORKER_INDEX===undefined?null:Number(process.env.TEST_WORKER_INDEX),
+                sequence:++sequence,monoNs:observed.monoNs,wallMs:observed.wallMs,kind,...fields});
+              const buffer = Buffer.from(JSON.stringify(event)+'\\n');
+              if(sequence>=4096 || bytes+buffer.length>2*1024*1024) throw Error('Expected transcript bound');
+              let offset=0;
+              while(offset<buffer.length) {
+                const count=writeSync(fd,buffer,offset,buffer.length-offset);
+                if(!count)throw Error('Expected transcript write failed');
+                offset+=count;
+              }
+              bytes+=buffer.length;
+              if (!(${JSON.stringify(dropAfterResponse)} && kind==='server-response' && fields.requestId===742))
+                a.append(kind, fields, terminal, observed);
+              b.append(kind, fields, terminal, observed);
             },
             fail(...args) { a.fail(...args); b.fail(...args); },
-            close() { a.close(); b.close(); }
+            close() { closeSync(fd); a.close(); b.close(); }
           };
-        }`, { flag: 'wx' });
-      writeFileSync(imported, readFileSync(preload, 'utf8').replace(
-        "'./sitemap-evidence.mjs'", JSON.stringify(pathToFileURL(adapter).href),
-      ), { flag: 'wx' });
-      try {
-        expect(execute(root, false, imported, 'server-bytes', {
-          SITEMAP_EVIDENCE_COMPARE_ROOT: relative(process.cwd(), oldRoot),
-        }).requests).toBe(742);
-        const capture = inspectCapture(root, 'normal');
-        const rows = rawEvents(root);
-        const servers = [...new Set(rows.filter(row => row.kind === 'server-request').map(row => row.pid))];
-        expect(servers).toHaveLength(1);
-        const server = servers[0];
-        const stream = rows.filter(row => row.pid === server).sort((a,b) => a.sequence-b.sequence);
-        expect(stream.length).toBeLessThan(4096);
-        expect(stream.filter(row => row.kind === 'server-request')).toHaveLength(742);
-        let live = 0;
-        let peak = 0;
-        for (const row of stream) {
-          if (row.kind === 'socket-open') live++;
-          if (row.kind === 'socket-close') live--;
-          peak = Math.max(peak, live);
+        }`,
+          { flag: 'wx' },
+        );
+        writeFileSync(
+          imported,
+          readFileSync(preload, 'utf8').replace(
+            "'./sitemap-evidence.mjs'",
+            JSON.stringify(pathToFileURL(adapter).href),
+          ),
+          { flag: 'wx' },
+        );
+        try {
+          expect(
+            execute(root, false, imported, 'server-bytes', {
+              SITEMAP_EVIDENCE_COMPARE_ROOT: relative(process.cwd(), oldRoot),
+            }).requests,
+          ).toBe(742);
+          const capture = inspectCapture(root, 'normal');
+          const rows = rawEvents(root);
+          const servers = [
+            ...new Set(rows.filter((row) => row.kind === 'server-request').map((row) => row.pid)),
+          ];
+          expect(servers).toHaveLength(1);
+          const server = servers[0];
+          const stream = rows
+            .filter((row) => row.pid === server)
+            .sort((a, b) => a.sequence - b.sequence);
+          expectedFiles.push(...readdirSync(resolve(root,'..'))
+            .filter(name=>name.startsWith(basename(expectedPrefix)))
+            .map(name=>join(resolve(root,'..'),name)));
+          expect(expectedFiles).toHaveLength(2);
+          const expected = readFileSync(expectedPrefix+server+'.ndjson','utf8')
+            .trimEnd().split('\n').map(line=>JSON.parse(line));
+          const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+          console.log(JSON.stringify({ control: 'full-hot-server-transcript',
+            droppedAfterResponse: dropAfterResponse, expectedEvents: expected.length,
+            actualEvents: stream.length, expectedSha256: digest(expected), actualSha256: digest(stream) }));
+          const assertComplete = () => {
+            expect(stream, 'full hot-server observation transcript').toEqual(expected);
+            expect(digest(stream), 'full hot-server observation digest').toBe(digest(expected));
+          };
+          const oldRows = rawEvents(oldRoot).filter((row) => row.pid === server);
+          expect(oldRows.at(-1)).toMatchObject({kind:'capture-fault',fault:'truncated',hitLimit:'bytes'});
+          expect(oldRows.length).toBeLessThan(4096);
+          expect(stream.slice(0, oldRows.length - 1)).toEqual(oldRows.slice(0, -1));
+          if (dropAfterResponse) {
+            expect(stream.every((row,index)=>row.sequence===index+1)).toBe(true);
+            expect(stream.filter(row=>row.kind==='server-response')).toHaveLength(741);
+            const missing = expected.find(row=>row.kind==='server-response'&&row.requestId===742);
+            const first = readdirSync(root).filter(name=>/^slot-/.test(name))
+              .map(name=>decodeSlot(readFileSync(join(root,name))))
+              .find(part=>part[0].pid===server&&part[0].sequence===1);
+            expect(missing.sequence).toBeGreaterThan(first.at(-1).sequence);
+            expect(()=>assertComplete()).toThrow('full hot-server observation transcript');
+            return;
+          }
+          assertComplete();
+          expect(stream.length).toBeLessThan(4096);
+          expect(stream.filter((row) => row.kind === 'server-request')).toHaveLength(742);
+          for (const kind of ['server-response', 'socket-open', 'socket-close']) {
+            expect(stream.filter((row) => row.kind === kind)).toHaveLength(742);
+          }
+          let live = 0;
+          let peak = 0;
+          for (const row of stream) {
+            if (row.kind === 'socket-open') live++;
+            if (row.kind === 'socket-close') live--;
+            peak = Math.max(peak, live);
+          }
+          expect(live).toBe(0);
+          expect(peak).toBe(1);
+          let expectedLive=0;
+          let expectedPeak=0;
+          for(const row of expected) {
+            if(row.kind==='socket-open')expectedLive++;
+            if(row.kind==='socket-close')expectedLive--;
+            expectedPeak=Math.max(expectedPeak,expectedLive);
+          }
+          expect(expectedLive).toBe(0);
+          expect(expectedPeak).toBe(1);
+          expect(oldRows.at(-1)).toMatchObject({
+            kind: 'capture-fault',
+            fault: 'truncated',
+            hitLimit: 'bytes',
+          });
+          expect(oldRows.length).toBeLessThan(4096);
+          expect(stream.slice(0, oldRows.length - 1)).toEqual(oldRows.slice(0, -1));
+          expect(refusal(() => inspectCapture(oldRoot, 'normal'))).toBe('truncated');
+          const parts = readdirSync(root)
+            .filter((name) => /^slot-\d+\.ndjson$/.test(name))
+            .map((name) => ({ bytes: readFileSync(join(root, name)), name }))
+            .filter((part) => decodeSlot(part.bytes)[0].pid === server)
+            .sort((a, b) => decodeSlot(a.bytes)[0].sequence - decodeSlot(b.bytes)[0].sequence);
+          expect(parts.length).toBeGreaterThan(1);
+          const firstHeader = parts[0].bytes.toString().split('\n')[0];
+          const oldEncodedBytes = Buffer.byteLength(firstHeader + '\n') +
+            stream.slice(1).reduce((total, row) => total + encodeSlotRecord(row, stream[0]).length, 0) +
+            Buffer.byteLength(JSON.stringify({ seal: 'terminal', sequence: stream.at(-1).sequence }) + '\n');
+          expect(oldEncodedBytes).toBeGreaterThan(limits.bytes);
+          expect(
+            Number(parts[1].name.match(/\d+/)[0]) - Number(parts[0].name.match(/\d+/)[0]),
+          ).toBeGreaterThan(1);
+          expect(parts.reduce((total, part) => total + part.bytes.length, 0)).toBeGreaterThan(
+            limits.bytes,
+          );
+          for (const part of parts) {
+            expect(part.bytes.length).toBeLessThanOrEqual(limits.bytes);
+            expect(part.bytes.toString().trimEnd().split('\n').length).toBeLessThanOrEqual(
+              limits.records,
+            );
+          }
+          const selected = capture.events.filter(
+            (row) => row.pid === server && row.kind === 'server-request',
+          );
+          expect(selected.map((row) => row.requestId)).toEqual([1, 742]);
+          expect(capture.events.filter((row) => row.kind === 'request-socket')).toHaveLength(2);
+          const firstPartLast = decodeSlot(parts[0].bytes).at(-1).sequence;
+          expect(selected[0].sequence).toBeLessThan(firstPartLast);
+          expect(selected[1].sequence).toBeGreaterThan(firstPartLast);
+          expect(digest(stream.slice(0, oldRows.length - 1))).toBe(digest(oldRows.slice(0, -1)));
+          console.log(
+            JSON.stringify({
+              hotServerLogicalEvents: stream.length,
+              hotServerParts: parts.length,
+              oldByteBoundary: oldRows.length,
+              oldEncodedBytes,
+              completeObservationSha256: digest(expected),
+              selectedBeforeAfter: selected.length,
+              peakLiveSockets: peak,
+            }),
+          );
+        } finally {
+          for (const file of [imported, adapter, old]) unlinkSync(file);
+          if(!expectedFiles.length) expectedFiles.push(...readdirSync(resolve(root,'..'))
+            .filter(name=>name.startsWith(basename(expectedPrefix))).map(name=>join(resolve(root,'..'),name)));
+          for(const file of expectedFiles) unlinkSync(file);
         }
-        expect(live).toBe(0);
-        expect(peak).toBeLessThanOrEqual(2);
-        const oldRows = rawEvents(oldRoot).filter(row => row.pid === server);
-        expect(oldRows.at(-1)).toMatchObject({ kind: 'capture-fault', fault: 'truncated', hitLimit: 'bytes' });
-        expect(oldRows.length).toBeLessThan(4096);
-        expect(stream.slice(0, oldRows.length - 1)).toEqual(oldRows.slice(0, -1));
-        expect(refusal(() => inspectCapture(oldRoot, 'normal'))).toBe('truncated');
-        const parts = readdirSync(root).filter(name => /^slot-\d+\.ndjson$/.test(name))
-          .map(name => ({ bytes: readFileSync(join(root,name)), name }))
-          .filter(part => decodeSlot(part.bytes)[0].pid === server)
-          .sort((a,b) => decodeSlot(a.bytes)[0].sequence-decodeSlot(b.bytes)[0].sequence);
-        expect(parts.length).toBeGreaterThan(1);
-        expect(Number(parts[1].name.match(/\d+/)[0]) - Number(parts[0].name.match(/\d+/)[0]))
-          .toBeGreaterThan(1);
-        expect(parts.reduce((total,part)=>total+part.bytes.length,0)).toBeGreaterThan(limits.bytes);
-        for (const part of parts) {
-          expect(part.bytes.length).toBeLessThanOrEqual(limits.bytes);
-          expect(part.bytes.toString().trimEnd().split('\n').length).toBeLessThanOrEqual(limits.records);
-        }
-        const selected = capture.events.filter(row => row.pid === server && row.kind === 'server-request');
-        expect(selected.map(row=>row.requestId)).toEqual([1,742]);
-        expect(capture.events.filter(row=>row.kind==='request-socket')).toHaveLength(2);
-        const firstPartLast = decodeSlot(parts[0].bytes).at(-1).sequence;
-        expect(selected[0].sequence).toBeLessThan(firstPartLast);
-        expect(selected[1].sequence).toBeGreaterThan(firstPartLast);
-        const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-        expect(digest(stream.slice(0,oldRows.length-1))).toBe(digest(oldRows.slice(0,-1)));
-        console.log(JSON.stringify({ hotServerLogicalEvents: stream.length, hotServerParts: parts.length,
-          oldByteBoundary: oldRows.length, selectedBeforeAfter: selected.length, peakLiveSockets: peak }));
-      } finally {
-        for (const file of [imported,adapter,old]) unlinkSync(file);
-      }
-    }));
+      }),
+    );
+    }
   }, 30_000);
   it('losslessly encodes dynamic worker/parent identities, clocks and explicit sequence', () => {
     const initial = {
@@ -355,7 +567,9 @@ describe('bounded sitemap evidence', () => {
 
   it('fits a fixed 500-socket lifecycle replay while a serialization-only legacy mutant exhausts bytes', () => {
     temporary((root) => {
-      const source = withoutContinuations(readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8'));
+      const source = withoutContinuations(
+        readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8'),
+      );
       const start = source.indexOf('export function encodeSlotRecord(');
       const end = source.indexOf('export function decodeSlot(', start);
       expect(start).toBeGreaterThan(0);
@@ -433,7 +647,9 @@ describe('bounded sitemap evidence', () => {
         const anchor = '  records: 4096,';
         expect(source.split(anchor)).toHaveLength(2);
         const mutant = join(resolve(root, '..'), `${basename(root)}-quota-mutant.mjs`);
-        writeFileSync(mutant, withoutContinuations(source.replace(anchor, '  records: 2048,')), { flag: 'wx' });
+        writeFileSync(mutant, withoutContinuations(source.replace(anchor, '  records: 2048,')), {
+          flag: 'wx',
+        });
         const code = `import * as actual from ${JSON.stringify(pathToFileURL(resolve('scripts/sitemap-evidence.mjs')).href)};
           import * as old from ${JSON.stringify(pathToFileURL(mutant).href)};
           import assert from 'node:assert/strict';
@@ -744,7 +960,11 @@ describe('bounded sitemap evidence', () => {
     for (const mode of ['records', 'bytes']) {
       temporary((root) => {
         const file = join(resolve(root, '..'), `${basename(root)}-limit.mjs`);
-        writeFileSync(file, withoutContinuations(readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8')), { flag: 'wx' });
+        writeFileSync(
+          file,
+          withoutContinuations(readFileSync(resolve('scripts/sitemap-evidence.mjs'), 'utf8')),
+          { flag: 'wx' },
+        );
         const code = `import * as api from ${JSON.stringify(pathToFileURL(file).href)};
           const writer = api.createWriter(${JSON.stringify(root)}, 'suite');
           writer.append('process-start', { node: [24,22,3] }, false, { monoNs:'0',wallMs:0 });
@@ -757,8 +977,10 @@ describe('bounded sitemap evidence', () => {
           }
           writer.close();`;
         try {
-          const result = spawnSync(process.execPath, ['--input-type=module','-e',code], {
-            encoding:'utf8',maxBuffer:limits.metadata,timeout:20_000,
+          const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+            encoding: 'utf8',
+            maxBuffer: limits.metadata,
+            timeout: 20_000,
           });
           expect(result.error).toBeUndefined();
           expect(result.status).toBe(0);
@@ -769,11 +991,11 @@ describe('bounded sitemap evidence', () => {
           if (mode === 'records') expect(physical).toBe(limits.records);
           else expect(physical).toBeLessThan(limits.records);
           const row = decodeSlot(bytes).at(-1);
-          expect(row).toMatchObject({kind:'capture-fault',fault:'truncated',hitLimit:mode});
-          const {hitLimit,...legacy}=row;
+          expect(row).toMatchObject({ kind: 'capture-fault', fault: 'truncated', hitLimit: mode });
+          const { hitLimit, ...legacy } = row;
           expect(hitLimit).toBe(mode);
           expect(validateEvent(legacy).hitLimit).toBeNull();
-          expect(() => validateEvent({...legacy,hitLimit:'sitemap-canary-limit'})).toThrow();
+          expect(() => validateEvent({ ...legacy, hitLimit: 'sitemap-canary-limit' })).toThrow();
           expect(refusal(() => inspectCapture(root, 'suite'))).toBe('truncated');
         } finally {
           unlinkSync(file);
