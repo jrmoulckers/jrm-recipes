@@ -62,17 +62,34 @@ function fixture(present = false) {
   mkdirSync(base, { recursive: true });
   const root = mkdtempSync(join(base, 'case-'));
   roots.push(root);
-  put(root, 'src/server/recipes/actions.ts', present ?
-    "import { observeCreateRecipe, recordCreatePhase } from './create-ci-diagnostics'; observeCreateRecipe({}, () => Promise.resolve({ok:true})); recordCreatePhase('handler_entered');" :
-    'export async function createRecipeAction(input) { return runCreateRecipe(input); }');
-  put(root, 'src/server/recipes/mutations.ts', present ?
-    "import { recordCreatePhase } from './create-ci-diagnostics'; recordCreatePhase('write_entered');" : 'export {};');
-  put(root, 'tests/e2e/bug-1180.spec.ts', present ?
-    `test(${JSON.stringify(selected.title)}, () => {});\nexport function retainCreateFixtureKey() { return ${JSON.stringify(selected.attachment)}; }\n` : 'export {};');
+  put(
+    root,
+    'src/server/recipes/actions.ts',
+    present
+      ? "import { observeCreateRecipe, recordCreatePhase } from './create-ci-diagnostics'; observeCreateRecipe({}, () => Promise.resolve({ok:true})); recordCreatePhase('handler_entered');"
+      : 'export async function createRecipeAction(input) { return runCreateRecipe(input); }',
+  );
+  put(
+    root,
+    'src/server/recipes/mutations.ts',
+    present
+      ? "import { recordCreatePhase } from './create-ci-diagnostics'; recordCreatePhase('write_entered');"
+      : 'export {};',
+  );
+  put(
+    root,
+    'tests/e2e/bug-1180.spec.ts',
+    present
+      ? `test(${JSON.stringify(selected.title)}, () => {});\nexport function retainCreateFixtureKey() { return ${JSON.stringify(selected.attachment)}; }\n`
+      : 'export {};',
+  );
   // A deliberately tiny dispatch double, not copied backend code or compiled proof.
   // Its validator borrows the transport decoder ONLY to reach finalizer wiring.
   if (present) {
-    put(root, 'src/server/recipes/create-ci-diagnostics.ts', `
+    put(
+      root,
+      'src/server/recipes/create-ci-diagnostics.ts',
+      `
 import { decode } from ${JSON.stringify(pathToFileURL(script).href)};
 export function readCreateCiRecord(value) { return decode(value); }
 export function assessCreateCiEvidence(records, nonce) {
@@ -82,19 +99,35 @@ export function assessCreateCiEvidence(records, nonce) {
 export function observeCreateRecipe() {}
 export function recordCreatePhase() {}
 const marker = 'recipe_create_ci_capture';
-`);
+`,
+    );
   }
-  put(root, '.next/server/chunks/1.js', present ?
-    "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{const marker='recipe_create_ci_phase';}};" :
-    "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{}};");
+  put(
+    root,
+    '.next/server/chunks/1.js',
+    present
+      ? "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{const marker='recipe_create_ci_phase';}};"
+      : "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{}};",
+  );
   return root;
 }
 function execute(path, args) {
-  const result = spawnSync(process.execPath, ['--conditions=react-server', '--import=tsx', path, ...args], {
-    cwd: process.cwd(), env: { CI: 'true', NEXT_PUBLIC_DEV_AUTH_BYPASS: '1',
-      NEXT_PUBLIC_APP_URL: 'http://localhost:3000' },
-    timeout: 10_000, maxBuffer: 64 * 1024, encoding: 'utf8', windowsHide: true,
-  });
+  const result = spawnSync(
+    process.execPath,
+    ['--conditions=react-server', '--import=tsx', path, ...args],
+    {
+      cwd: process.cwd(),
+      env: {
+        CI: 'true',
+        NEXT_PUBLIC_DEV_AUTH_BYPASS: '1',
+        NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
+      },
+      timeout: 10_000,
+      maxBuffer: 64 * 1024,
+      encoding: 'utf8',
+      windowsHide: true,
+    },
+  );
   if (result.error) throw result.error;
   expect(result.signal, result.stderr).toBeNull();
   return result;
@@ -103,38 +136,109 @@ function expectRefusal(result, code, assertion = 'recipe-create-integrity-refusa
   expect(result.status, `${assertion}: ${result.stderr}`).toBe(1);
   expect(result.stderr).toContain(`recipe-create-evidence:${code}`);
 }
-const enabled = { v: 2, coverage: 'prefix_only', pid: 7, origin_ms: 10, seq: 1, mono_us: 0,
-  event: 'recipe_create_ci_capture', state: 'enabled', reason: 'none' };
-const phase = (n = T, seq = 2, extra = {}) => ({ v: 2, coverage: 'prefix_only', pid: 7,
-  origin_ms: 10, seq, mono_us: seq, event: 'recipe_create_ci_phase', invocation: 1,
-  phase: 'action_entered', outcome: 'reached', attribution: 'fixture_candidate',
-  fixture: 1180, fixture_nonce: n, ...extra });
-const receiptValue = (n = T) => ({ schema: 1, fixture: 1180, fixture_nonce: n, worker: 2, retry: 0, save: 1 });
+const enabled = {
+  v: 2,
+  coverage: 'prefix_only',
+  pid: 7,
+  origin_ms: 10,
+  seq: 1,
+  mono_us: 0,
+  event: 'recipe_create_ci_capture',
+  state: 'enabled',
+  reason: 'none',
+};
+const phase = (n = T, seq = 2, extra = {}) => ({
+  v: 2,
+  coverage: 'prefix_only',
+  pid: 7,
+  origin_ms: 10,
+  seq,
+  mono_us: seq,
+  event: 'recipe_create_ci_phase',
+  invocation: 1,
+  phase: 'action_entered',
+  outcome: 'reached',
+  attribution: 'fixture_candidate',
+  fixture: 1180,
+  fixture_nonce: n,
+  ...extra,
+});
+const receiptValue = (n = T) => ({
+  schema: 1,
+  fixture: 1180,
+  fixture_nonce: n,
+  worker: 2,
+  retry: 0,
+  save: 1,
+});
 function attachment(value = receiptValue()) {
-  return { name: selected.attachment, contentType: 'application/json', body: Buffer.from(JSON.stringify(value)) };
+  return {
+    name: selected.attachment,
+    contentType: 'application/json',
+    body: Buffer.from(JSON.stringify(value)),
+  };
 }
-const testCase = (root) => ({ id: 'selected-case-1', title: selected.title, repeatEachIndex: 0,
+const testCase = (root) => ({
+  id: 'selected-case-1',
+  title: selected.title,
+  repeatEachIndex: 0,
   location: { file: join(root, 'tests/e2e/bug-1180.spec.ts'), line: 1, column: 1 },
-  parent: { project: () => project } });
+  parent: { project: () => project },
+});
 function report(root, results) {
-  return { config: { projects: [project], rootDir: join(root, 'tests', 'e2e') }, errors: [], suites: [{ specs: [{
-    id: 'selected-case-1', title: selected.title, file: selected.file, line: 1, column: 1,
-    tests: [{ projectName: 'chromium', results }],
-  }] }] };
+  return {
+    config: { projects: [project], rootDir: join(root, 'tests', 'e2e') },
+    errors: [],
+    suites: [
+      {
+        specs: [
+          {
+            id: 'selected-case-1',
+            title: selected.title,
+            file: selected.file,
+            line: 1,
+            column: 1,
+            tests: [{ projectName: 'chromium', results }],
+          },
+        ],
+      },
+    ],
+  };
 }
 async function loadConfigured(root, reporterFile = reporterPath) {
   const wrapper = join(root, 'configured-reporter.mjs');
-  put(root, 'configured-reporter.mjs', `
+  put(
+    root,
+    'configured-reporter.mjs',
+    `
 import Reporter from ${JSON.stringify(pathToFileURL(reporterFile).href)};
 export default class ObservedReporter extends Reporter {
   constructor(options) { super(options); options.observe(this); }
 }
-`);
+`,
+  );
   let reporter;
-  const loaded = await runnerReporters.createReporters({
-    configDir: root,
-    config: { rootDir: root, tags: [], reporter: [[wrapper, { root, observe: (value) => { reporter = value; } }]] },
-  }, 'test');
+  const loaded = await runnerReporters.createReporters(
+    {
+      configDir: root,
+      config: {
+        rootDir: root,
+        tags: [],
+        reporter: [
+          [
+            wrapper,
+            {
+              root,
+              observe: (value) => {
+                reporter = value;
+              },
+            },
+          ],
+        ],
+      },
+    },
+    'test',
+  );
   expect(reporter, 'actual configured loader must construct the reporter').toBeDefined();
   // The actual loader wraps the public reporter and prepends its stdio fallback.
   expect(loaded).toHaveLength(2);
@@ -150,20 +254,34 @@ async function configured(root, beforeBegin, reporterFile) {
   reporter.adapter.onBegin({});
   return reporter;
 }
-async function ready(n = T, records = [enabled, phase(n)], beforeFinish, beforeBegin, reporterFile) {
+async function ready(
+  n = T,
+  records = [enabled, phase(n)],
+  beforeFinish,
+  beforeBegin,
+  reporterFile,
+) {
   const root = fixture(true);
   const state = applicability(root);
   metadataWrite(root, 'applicability.json', state);
   // Synthetic availability controls earn no authentic compiled/runtime credit.
   metadataWrite(root, 'compiled.json', { state: 'proved', artifact: state.artifact, cases });
   const reporter = await configured(root, beforeBegin, reporterFile);
-  for (const record of records) reporter.adapter.onStdErr(`[WebServer] ${line(record).toString('utf8')}`);
+  for (const record of records)
+    reporter.adapter.onStdErr(`[WebServer] ${line(record).toString('utf8')}`);
   beforeFinish?.(reporter.adapter, reporter, root);
   const a = attachment(receiptValue(n));
   reporter.adapter.onTestEnd(testCase(root), { workerIndex: 2, retry: 0, attachments: [a] });
   await reporter.adapter.onEnd({ status: 'passed' });
-  put(root, 'playwright-report/results.json', line(report(root, [{ workerIndex: 2, retry: 0,
-    attachments: [{ ...a, body: a.body.toString('base64') }] }])));
+  put(
+    root,
+    'playwright-report/results.json',
+    line(
+      report(root, [
+        { workerIndex: 2, retry: 0, attachments: [{ ...a, body: a.body.toString('base64') }] },
+      ]),
+    ),
+  );
   put(root, 'ci-artifact/playwright-discovery.json', line(report(root, [])));
   return { root, reporter };
 }
@@ -171,16 +289,20 @@ function duplicateDiscriminators(mode) {
   const fault = { ...enabled, seq: 3, state: 'capped', reason: 'events' };
   let prefix = JSON.stringify(fault);
   if (mode !== 'plain') {
-    prefix = prefix.replace('"event"', String.raw`"\u0065vent"`)
+    prefix = prefix
+      .replace('"event"', String.raw`"\u0065vent"`)
       .replace('"coverage"', String.raw`"\u0063overage"`)
       .replace('"recipe_create_ci_capture"', String.raw`"recipe_\u0063reate_ci_capture"`)
       .replace('"prefix_only"', String.raw`"prefix_\u006fnly"`);
   }
   if (mode === 'encoded-middle') {
-    prefix = String.raw`{"ev\u0065nt":"or\u0064inary","cover\u0061ge":"or\u0064inary",` + prefix.slice(1);
+    prefix =
+      String.raw`{"ev\u0065nt":"or\u0064inary","cover\u0061ge":"or\u0064inary",` + prefix.slice(1);
   }
-  const overrides = mode === 'plain' ? ',"event":"ordinary","coverage":"ordinary"}\n' :
-    String.raw`,"ev\u0065nt":"or\u0064inary","cover\u0061ge":"or\u0064inary"}` + '\n';
+  const overrides =
+    mode === 'plain'
+      ? ',"event":"ordinary","coverage":"ordinary"}\n'
+      : String.raw`,"ev\u0065nt":"or\u0064inary","cover\u0061ge":"or\u0064inary"}` + '\n';
   return { fault, prefix, raw: prefix.slice(0, -1) + overrides };
 }
 function sinkOutageRecovery(adapter, publicReporter, directory) {
@@ -200,7 +322,10 @@ function sinkOutageRecovery(adapter, publicReporter, directory) {
   }
   for (const name of names) closeSync(capture.fds[name]);
   for (const name of names) {
-    capture.fds[name] = openSync(join(runDirectory(directory), name), constants.O_WRONLY | constants.O_APPEND);
+    capture.fds[name] = openSync(
+      join(runDirectory(directory), name),
+      constants.O_WRONLY | constants.O_APPEND,
+    );
   }
 }
 function counterfactualReporter(kind) {
@@ -218,10 +343,15 @@ function counterfactualReporter(kind) {
   } else if (kind === 'lost-fault-snapshot') {
     source = replace(source, 'return codes;', 'return [];');
   } else {
-    const predicate = kind === 'literal-classifier' ? 'diagnostic.test(candidate)' :
-      '(typeof collapsed.event === "string" && collapsed.event.startsWith("recipe_create_ci_")) || collapsed.coverage === "prefix_only"';
-    source = replace(source, 'envelope = diagnosticEnvelope(candidate);',
-      `const collapsed = JSON.parse(candidate); envelope = {value: collapsed, candidate: ${predicate}, duplicate: false};`);
+    const predicate =
+      kind === 'literal-classifier'
+        ? 'diagnostic.test(candidate)'
+        : '(typeof collapsed.event === "string" && collapsed.event.startsWith("recipe_create_ci_")) || collapsed.coverage === "prefix_only"';
+    source = replace(
+      source,
+      'envelope = diagnosticEnvelope(candidate);',
+      `const collapsed = JSON.parse(candidate); envelope = {value: collapsed, candidate: ${predicate}, duplicate: false};`,
+    );
   }
   put(root, 'mutant/recipe-create-evidence.mjs', source);
   put(root, 'mutant/recipe-create-reporter.mjs', reporter);
@@ -229,17 +359,28 @@ function counterfactualReporter(kind) {
 }
 async function counterfactualScene(kind, reporterFile) {
   if (kind === 'public-lifecycle') {
-    return ready(T, [phase()], undefined, (adapter) => {
-      adapter.onStdErr(`[WebServer] ${line(enabled)}`);
-    }, reporterFile);
+    return ready(
+      T,
+      [phase()],
+      undefined,
+      (adapter) => {
+        adapter.onStdErr(`[WebServer] ${line(enabled)}`);
+      },
+      reporterFile,
+    );
   }
-  const beforeFinish = kind === 'lost-fault-snapshot' ? sinkOutageRecovery : (adapter) => {
-    const raw = kind === 'literal-classifier' ?
-      line({ ...enabled, seq: 3, state: 'capped', reason: 'events' }).toString('utf8')
-        .replace('recipe_create_ci_capture', String.raw`recipe_\u0063reate_ci_capture`) :
-      duplicateDiscriminators('encoded-middle').raw;
-    adapter.onStdErr(`[WebServer] ${raw}`);
-  };
+  const beforeFinish =
+    kind === 'lost-fault-snapshot'
+      ? sinkOutageRecovery
+      : (adapter) => {
+          const raw =
+            kind === 'literal-classifier'
+              ? line({ ...enabled, seq: 3, state: 'capped', reason: 'events' })
+                  .toString('utf8')
+                  .replace('recipe_create_ci_capture', String.raw`recipe_\u0063reate_ci_capture`)
+              : duplicateDiscriminators('encoded-middle').raw;
+          adapter.onStdErr(`[WebServer] ${raw}`);
+        };
   const scene = await ready(T, [enabled, phase()], beforeFinish, undefined, reporterFile);
   return { ...scene, result: execute(script, ['retain', scene.root]) };
 }
@@ -273,14 +414,23 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
     const root = fixture();
     const prepare = execute(script, ['prepare', root]);
     expect(prepare.status, prepare.stderr).toBe(0);
-    expect(prepare.stdout).toContain('feature_absent compiled_not_applicable receipt_not_applicable');
+    expect(prepare.stdout).toContain(
+      'feature_absent compiled_not_applicable receipt_not_applicable',
+    );
     const proof = execute(compiled, [root]);
     expect(proof.status, proof.stderr).toBe(0);
     expect(proof.stdout).toContain('compiled_not_applicable');
     const retained = execute(script, ['retain', root]);
     expect(retained.status, retained.stderr).toBe(0);
-    expect(JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8')))
-      .toEqual({ state: 'feature_absent', compiled: 'compiled_not_applicable', receipt: 'receipt_not_applicable' });
+    expect(
+      JSON.parse(
+        readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'),
+      ),
+    ).toEqual({
+      state: 'feature_absent',
+      compiled: 'compiled_not_applicable',
+      receipt: 'receipt_not_applicable',
+    });
   });
 
   it('reaches source-present dispatch and refuses an absent compiled binding', () => {
@@ -297,22 +447,41 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
     const root = fixture();
     const prepared = execute(script, ['prepare', root]);
     expect(prepared.status, prepared.stderr).toBe(0);
-    put(root, '.next/server/chunks/1.js', "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{return 1;}};");
+    put(
+      root,
+      '.next/server/chunks/1.js',
+      "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{return 1;}};",
+    );
     const result = execute(script, ['retain', root]);
     expectRefusal(result, 'artifact_mismatch', 'server-JS-change-must-refuse');
-    const observation = result.stdout.split('\n').filter(Boolean).map((text) => JSON.parse(text))
+    const observation = result.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((text) => JSON.parse(text))
       .find((record) => record.event === 'recipe_create_artifact_binding');
     expect(observation.changed).toContain('artifact');
     expect(observation.changed).toContain('serverBytes');
   });
 
-  it.each(['partial', 'renamed', 'compiled-only'])('refuses the %s corrupted-positive input through prepare', (mode) => {
-    const root = fixture(mode !== 'compiled-only');
-    if (mode === 'partial') unlinkSync(join(root, 'src/server/recipes/create-ci-diagnostics.ts'));
-    if (mode === 'renamed') put(root, 'src/server/recipes/actions.ts', "import { observeCreateRecipe as other, recordCreatePhase } from './create-ci-diagnostics'; other(); recordCreatePhase();");
-    if (mode === 'compiled-only') put(root, '.next/server/chunks/1.js', "'recipe_create_ci_phase';");
-    expectRefusal(execute(script, ['prepare', root]), mode === 'compiled-only' ? 'artifact_mismatch' : 'source_mismatch');
-  });
+  it.each(['partial', 'renamed', 'compiled-only'])(
+    'refuses the %s corrupted-positive input through prepare',
+    (mode) => {
+      const root = fixture(mode !== 'compiled-only');
+      if (mode === 'partial') unlinkSync(join(root, 'src/server/recipes/create-ci-diagnostics.ts'));
+      if (mode === 'renamed')
+        put(
+          root,
+          'src/server/recipes/actions.ts',
+          "import { observeCreateRecipe as other, recordCreatePhase } from './create-ci-diagnostics'; other(); recordCreatePhase();",
+        );
+      if (mode === 'compiled-only')
+        put(root, '.next/server/chunks/1.js', "'recipe_create_ci_phase';");
+      expectRefusal(
+        execute(script, ['prepare', root]),
+        mode === 'compiled-only' ? 'artifact_mismatch' : 'source_mismatch',
+      );
+    },
+  );
 });
 
 describe('recipe-create closed transport', () => {
@@ -325,7 +494,9 @@ describe('recipe-create closed transport', () => {
     expect(reporter.capture.records).toBe(2);
     const result = execute(script, ['retain', root]);
     expect(result.status, result.stderr).toBe(0);
-    const output = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
+    const output = JSON.parse(
+      readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'),
+    );
     expect(output.state).toBe('fixture_candidate');
   });
 
@@ -340,7 +511,9 @@ describe('recipe-create closed transport', () => {
     adapter.onStdErr(`[WebServer] ${line(enabled)}`);
     await adapter.onEnd({ status: 'failed' });
     expectRefusal(execute(script, ['retain', root]), 'missing');
-    const output = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
+    const output = JSON.parse(
+      readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'),
+    );
     expect(output.state).toBe('unknown');
   });
 
@@ -348,14 +521,22 @@ describe('recipe-create closed transport', () => {
     expect(decode(enabled)).toEqual(enabled);
     expect(decode(phase())).toEqual(phase());
     for (const value of [
-      { ...enabled, v: 3 }, { ...enabled, private: 'CANARY' },
-      { ...phase(), phase: 'other' }, { ...phase(), outcome: 'ok' },
-      { ...phase(), seq: 4097 }, { ...phase(), fixture_nonce: 1 },
+      { ...enabled, v: 3 },
+      { ...enabled, private: 'CANARY' },
+      { ...phase(), phase: 'other' },
+      { ...phase(), outcome: 'ok' },
+      { ...phase(), seq: 4097 },
+      { ...phase(), fixture_nonce: 1 },
       { ...enabled, state: 'capped', reason: 'none' },
       { ...enabled, pid: 0 },
       Object.defineProperty({ ...enabled }, 'private', { value: 'CANARY' }),
-      Object.defineProperty({}, 'v', { get() { throw new Error('must not execute'); } }),
-    ]) expect(decode(value)).toBeUndefined();
+      Object.defineProperty({}, 'v', {
+        get() {
+          throw new Error('must not execute');
+        },
+      }),
+    ])
+      expect(decode(value)).toBeUndefined();
     const samples = conformanceSamples();
     expect(samples.some((v) => decode(v))).toBe(true);
     expect(samples.some((v) => !decode(v))).toBe(true);
@@ -369,10 +550,13 @@ describe('recipe-create closed transport', () => {
       Buffer.from(`[WebServer] ${line(enabled)}`),
       Buffer.from(`\u001b[2m[WebServer] \u001b[22m${record.slice(0, 40)}`),
       Buffer.from(`[WebServer] ${record.slice(40)}`),
-      Buffer.from('[WebServer] ordinary PRIVATE_CANARY\n[WebServer] {"message":"PRIVATE_CANARY"}\n' +
-        String.raw`[WebServer] {"message":"PRIVATE_\u0043ANARY"}` + '\n' +
-        '[WebServer] {"payload":{"event":"recipe_create_ci_capture","coverage":"prefix_only"},"event":"ordinary","coverage":"ordinary"}\n' +
-        '[WebServer] {"message":"escaped quote: \\"; braces: {}; PRIVATE_CANARY"}\n'),
+      Buffer.from(
+        '[WebServer] ordinary PRIVATE_CANARY\n[WebServer] {"message":"PRIVATE_CANARY"}\n' +
+          String.raw`[WebServer] {"message":"PRIVATE_\u0043ANARY"}` +
+          '\n' +
+          '[WebServer] {"payload":{"event":"recipe_create_ci_capture","coverage":"prefix_only"},"event":"ordinary","coverage":"ordinary"}\n' +
+          '[WebServer] {"message":"escaped quote: \\"; braces: {}; PRIVATE_CANARY"}\n',
+      ),
     ];
     const before = [];
     const after = [];
@@ -398,20 +582,29 @@ describe('recipe-create closed transport', () => {
 
   it('loads the configured reporter and stdio fallback through the real no-browser CLI runner', () => {
     const root = fixture(true);
-    put(root, 'list-fixture.spec.mjs',
-      "import { test } from '@playwright/test'; test('reporter lifecycle fixture', () => {});");
+    put(
+      root,
+      'list-fixture.spec.mjs',
+      "import { test } from '@playwright/test'; test('reporter lifecycle fixture', () => {});",
+    );
     const config = join(root, 'playwright.config.mjs');
-    put(root, 'playwright.config.mjs', `export default {
+    put(
+      root,
+      'playwright.config.mjs',
+      `export default {
       testDir: '.', testMatch: 'list-fixture.spec.mjs',
       reporter: [[${JSON.stringify(reporterPath)}, {root: ${JSON.stringify(root)}}]],
       projects: [{name:'chromium'}],
-    };`);
+    };`,
+    );
     const cli = join(dirname(playwrightRequire.resolve('playwright/package.json')), 'cli.js');
     const result = execute(cli, ['test', '--list', '--config', config]);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('1 test in 1 file');
     const control = readFileSync(join(runDirectory(root), 'control.ndjson'), 'utf8')
-      .trimEnd().split('\n').map((text) => JSON.parse(text));
+      .trimEnd()
+      .split('\n')
+      .map((text) => JSON.parse(text));
     expect(control.map((record) => record.kind)).toEqual(['begin', 'end']);
     expect(control.every((record) => record.faults.length === 0)).toBe(true);
     expect(control.at(-1).records).toBe(0);
@@ -420,10 +613,14 @@ describe('recipe-create closed transport', () => {
   it('delivers complete worker streams to a real configured companion without consuming diagnostic bytes', () => {
     const root = fixture(true);
     const stdout = 'fixed worker stdout first\nfixed worker stdout second\n';
-    const stderr = 'fixed worker stderr first\n' +
+    const stderr =
+      'fixed worker stderr first\n' +
       `[WebServer] ${line(enabled)}[WebServer] ${line(phase())}` +
       'fixed worker stderr last\n';
-    put(root, 'fanout-fixture.spec.mjs', `
+    put(
+      root,
+      'fanout-fixture.spec.mjs',
+      `
 import { test } from '@playwright/test';
 test('real companion worker fixture', async () => {
   await Promise.all([
@@ -431,8 +628,12 @@ test('real companion worker fixture', async () => {
     new Promise((resolve, reject) => process.stderr.write(${JSON.stringify(stderr)}, error => error ? reject(error) : resolve())),
   ]);
 });
-`);
-    put(root, 'companion.mjs', `
+`,
+    );
+    put(
+      root,
+      'companion.mjs',
+      `
 import { openSync, writeSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 export default class Companion {
@@ -451,109 +652,145 @@ export default class Companion {
   onStdErr(chunk,test) { this.append('err',chunk,test); }
   onEnd() { for (const fd of Object.values(this.fds)) closeSync(fd); }
 }
-`);
+`,
+    );
     const config = join(root, 'playwright.config.mjs');
-    put(root, 'playwright.config.mjs', `export default {
+    put(
+      root,
+      'playwright.config.mjs',
+      `export default {
       testDir: '.', testMatch: 'fanout-fixture.spec.mjs', workers: 1,
       reporter: [
         [${JSON.stringify(reporterPath)}, {root: ${JSON.stringify(root)}}],
         [${JSON.stringify(join(root, 'companion.mjs'))}, {root: ${JSON.stringify(root)}}],
       ],
       projects: [{name:'chromium'}],
-    };`);
+    };`,
+    );
     const cli = join(dirname(playwrightRequire.resolve('playwright/package.json')), 'cli.js');
     const result = execute(cli, ['test', '--config', config]);
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(join(root, 'companion.out'))).toEqual(Buffer.from(stdout, 'utf8'));
     expect(readFileSync(join(root, 'companion.err'))).toEqual(Buffer.from(stderr, 'utf8'));
     const control = readFileSync(join(runDirectory(root), 'control.ndjson'), 'utf8')
-      .trimEnd().split('\n').map((text) => JSON.parse(text));
+      .trimEnd()
+      .split('\n')
+      .map((text) => JSON.parse(text));
     expect(control.map((record) => record.kind)).toEqual(['begin', 'end']);
     expect(control.every((record) => record.faults.length === 0)).toBe(true);
     // Test-associated worker stderr is not admissible server phase evidence.
     expect(control.at(-1).records).toBe(0);
     expect(readFileSync(join(runDirectory(root), 'events.ndjson'))).toEqual(Buffer.alloc(0));
-    console.info(JSON.stringify({
-      event: 'recipe_create_companion_control', scope: 'worker',
-      stdoutBytes: Buffer.byteLength(stdout, 'utf8'), stderrBytes: Buffer.byteLength(stderr, 'utf8'),
-      perStreamBytesAndOrder: 'equal', serverPhaseRecords: 0,
-    }));
+    console.info(
+      JSON.stringify({
+        event: 'recipe_create_companion_control',
+        scope: 'worker',
+        stdoutBytes: Buffer.byteLength(stdout, 'utf8'),
+        stderrBytes: Buffer.byteLength(stderr, 'utf8'),
+        perStreamBytesAndOrder: 'equal',
+        serverPhaseRecords: 0,
+      }),
+    );
   }, 30_000);
 
-  it.each(['schema', 'framing', 'partial', 'late', 'truncated', 'sink'])('keeps %s sticky beside valid selected evidence', async (mode) => {
-    const { root, reporter } = await ready();
-    if (mode === 'schema') reporter.onStdErr('[WebServer] {"event":"recipe_create_ci_phase","v":99,"canary":"PRIVATE_CANARY"}\n');
-    if (mode === 'framing') reporter.onStdErr(`OTHER ${line(phase())}`);
-    if (mode === 'partial') {
-      reporter.capture.ended = false;
-      reporter.onStdErr('[WebServer] {"event":"recipe_create_ci_phase"');
-      reporter.onEnd();
-    }
-    if (mode === 'late') reporter.onStdErr(`[WebServer] ${line(phase())}`);
-    if (mode === 'truncated') reporter.onStdErr('[WebServer] {"event":"recipe_create_ci_phase","canary":"' + 'x'.repeat(limits.candidate) + '"}\n');
-    if (mode === 'sink') {
-      closeSync(reporter.capture.fds['events.ndjson']);
-      delete reporter.capture.fds['events.ndjson'];
-      reporter.onStdErr(`[WebServer] ${line(phase())}`);
-    }
-    expectRefusal(execute(script, ['retain', root]), 'capture_failed');
-    const persisted = ['events.ndjson', 'control.ndjson', 'ledger.ndjson']
-      .map((name) => readFileSync(join(runDirectory(root), name), 'utf8')).join('');
-    expect(persisted).not.toContain('PRIVATE_CANARY');
-  });
+  it.each(['schema', 'framing', 'partial', 'late', 'truncated', 'sink'])(
+    'keeps %s sticky beside valid selected evidence',
+    async (mode) => {
+      const { root, reporter } = await ready();
+      if (mode === 'schema')
+        reporter.onStdErr(
+          '[WebServer] {"event":"recipe_create_ci_phase","v":99,"canary":"PRIVATE_CANARY"}\n',
+        );
+      if (mode === 'framing') reporter.onStdErr(`OTHER ${line(phase())}`);
+      if (mode === 'partial') {
+        reporter.capture.ended = false;
+        reporter.onStdErr('[WebServer] {"event":"recipe_create_ci_phase"');
+        reporter.onEnd();
+      }
+      if (mode === 'late') reporter.onStdErr(`[WebServer] ${line(phase())}`);
+      if (mode === 'truncated')
+        reporter.onStdErr(
+          '[WebServer] {"event":"recipe_create_ci_phase","canary":"' +
+            'x'.repeat(limits.candidate) +
+            '"}\n',
+        );
+      if (mode === 'sink') {
+        closeSync(reporter.capture.fds['events.ndjson']);
+        delete reporter.capture.fds['events.ndjson'];
+        reporter.onStdErr(`[WebServer] ${line(phase())}`);
+      }
+      expectRefusal(execute(script, ['retain', root]), 'capture_failed');
+      const persisted = ['events.ndjson', 'control.ndjson', 'ledger.ndjson']
+        .map((name) => readFileSync(join(runDirectory(root), name), 'utf8'))
+        .join('');
+      expect(persisted).not.toContain('PRIVATE_CANARY');
+    },
+  );
 
-  it.each(['capped', 'damaged'])('refuses an escaped semantic %s record beside a valid selected peer', async (mode) => {
-    const fault = { ...enabled, seq: 3, state: 'capped', reason: 'events' };
-    const damaged = mode === 'damaged' ? { ...fault, v: 99 } : fault;
-    const raw = line(damaged).toString('utf8').replace(
-      'recipe_create_ci_capture',
-      String.raw`recipe_\u0063reate_ci_capture`,
-    );
-    expect(JSON.parse(raw)).toEqual(damaged);
-    expect(raw).not.toContain('recipe_create_ci_');
-    if (mode === 'capped') expect(decode(JSON.parse(raw))).toEqual(fault);
-    else expect(decode(JSON.parse(raw))).toBeUndefined();
-    const { root, reporter } = await ready(T, [enabled, phase()], (adapter) => {
-      adapter.onStdErr(`[WebServer] ${raw}`);
-    });
-    expect(reporter.capture.faults.has('late')).toBe(false);
-    expect(reporter.capture.records).toBe(2);
-    expectRefusal(execute(script, ['retain', root]), 'capture_failed');
-    expect(reporter.capture.faults.has('schema')).toBe(true);
-    const retained = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
-    expect(retained.state).toBe('unknown');
-  });
-
-  it.each(['plain', 'encoded', 'encoded-middle'])('refuses %s duplicate event/coverage overwrites beside a valid selected peer', async (mode) => {
-    const { fault, prefix, raw } = duplicateDiscriminators(mode);
-    expect(decode(JSON.parse(prefix))).toEqual(fault);
-    expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(limits.line);
-    expect(Buffer.byteLength(`[WebServer] ${raw}`, 'utf8')).toBeLessThanOrEqual(limits.candidate);
-    const collapsed = JSON.parse(raw);
-    expect(collapsed.event).toBe('ordinary');
-    expect(collapsed.coverage).toBe('ordinary');
-    expect(decode(collapsed)).toBeUndefined();
-    if (mode !== 'plain') {
+  it.each(['capped', 'damaged'])(
+    'refuses an escaped semantic %s record beside a valid selected peer',
+    async (mode) => {
+      const fault = { ...enabled, seq: 3, state: 'capped', reason: 'events' };
+      const damaged = mode === 'damaged' ? { ...fault, v: 99 } : fault;
+      const raw = line(damaged)
+        .toString('utf8')
+        .replace('recipe_create_ci_capture', String.raw`recipe_\u0063reate_ci_capture`);
+      expect(JSON.parse(raw)).toEqual(damaged);
       expect(raw).not.toContain('recipe_create_ci_');
-      expect(raw).not.toContain('prefix_only');
-    }
-    const { root, reporter } = await ready(T, [enabled, phase()], (adapter) => {
-      adapter.onStdErr(`[WebServer] ${raw}`);
-    });
-    expect(reporter.capture.records).toBe(2);
-    expect(reporter.capture.faults.has('late')).toBe(false);
-    expectRefusal(execute(script, ['retain', root]), 'capture_failed');
-    expect(reporter.capture.faults.has('schema')).toBe(true);
-    const output = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
-    expect(output.state).toBe('unknown');
-    expect(readFileSync(join(runDirectory(root), 'events.ndjson'), 'utf8'))
-      .toBe(Buffer.concat([line(enabled), line(phase())]).toString('utf8'));
-  });
+      if (mode === 'capped') expect(decode(JSON.parse(raw))).toEqual(fault);
+      else expect(decode(JSON.parse(raw))).toBeUndefined();
+      const { root, reporter } = await ready(T, [enabled, phase()], (adapter) => {
+        adapter.onStdErr(`[WebServer] ${raw}`);
+      });
+      expect(reporter.capture.faults.has('late')).toBe(false);
+      expect(reporter.capture.records).toBe(2);
+      expectRefusal(execute(script, ['retain', root]), 'capture_failed');
+      expect(reporter.capture.faults.has('schema')).toBe(true);
+      const retained = JSON.parse(
+        readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'),
+      );
+      expect(retained.state).toBe('unknown');
+    },
+  );
+
+  it.each(['plain', 'encoded', 'encoded-middle'])(
+    'refuses %s duplicate event/coverage overwrites beside a valid selected peer',
+    async (mode) => {
+      const { fault, prefix, raw } = duplicateDiscriminators(mode);
+      expect(decode(JSON.parse(prefix))).toEqual(fault);
+      expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(limits.line);
+      expect(Buffer.byteLength(`[WebServer] ${raw}`, 'utf8')).toBeLessThanOrEqual(limits.candidate);
+      const collapsed = JSON.parse(raw);
+      expect(collapsed.event).toBe('ordinary');
+      expect(collapsed.coverage).toBe('ordinary');
+      expect(decode(collapsed)).toBeUndefined();
+      if (mode !== 'plain') {
+        expect(raw).not.toContain('recipe_create_ci_');
+        expect(raw).not.toContain('prefix_only');
+      }
+      const { root, reporter } = await ready(T, [enabled, phase()], (adapter) => {
+        adapter.onStdErr(`[WebServer] ${raw}`);
+      });
+      expect(reporter.capture.records).toBe(2);
+      expect(reporter.capture.faults.has('late')).toBe(false);
+      expectRefusal(execute(script, ['retain', root]), 'capture_failed');
+      expect(reporter.capture.faults.has('schema')).toBe(true);
+      const output = JSON.parse(
+        readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'),
+      );
+      expect(output.state).toBe('unknown');
+      expect(readFileSync(join(runDirectory(root), 'events.ndjson'), 'utf8')).toBe(
+        Buffer.concat([line(enabled), line(phase())]).toString('utf8'),
+      );
+    },
+  );
 
   it('persists a latched event/control sink outage after recovery instead of certifying the surviving peer', async () => {
     const { root, reporter } = await ready(T, [enabled, phase()], sinkOutageRecovery);
     const control = readFileSync(join(runDirectory(root), 'control.ndjson'), 'utf8')
-      .trimEnd().split('\n').map((text) => JSON.parse(text));
+      .trimEnd()
+      .split('\n')
+      .map((text) => JSON.parse(text));
     expect(control.map((record) => record.kind)).toEqual(['begin', 'end']);
     expect(reporter.capture.receipts).toBe(1);
     expectRefusal(execute(script, ['retain', root]), 'capture_failed');
@@ -565,8 +802,12 @@ export default class Companion {
   it('rejects duplicate JSON keys and counts the receipt in physical UTF8 bytes', () => {
     const bytes = Buffer.from(JSON.stringify(receiptValue()));
     expect(receipt(bytes, 2, 0)).toEqual(receiptValue());
-    expect(() => receipt(Buffer.from('{"schema":1,' + bytes.toString('utf8').slice(1)), 2, 0)).toThrow('receipt_integrity');
-    expect(() => receipt(Buffer.from(' '.repeat(limits.line) + bytes), 2, 0)).toThrow('receipt_integrity');
+    expect(() =>
+      receipt(Buffer.from('{"schema":1,' + bytes.toString('utf8').slice(1)), 2, 0),
+    ).toThrow('receipt_integrity');
+    expect(() => receipt(Buffer.from(' '.repeat(limits.line) + bytes), 2, 0)).toThrow(
+      'receipt_integrity',
+    );
   });
 
   it('refuses a ninth stream without allocating or retaining it', async () => {
@@ -586,9 +827,11 @@ export default class Companion {
       const reporter = await configured(root);
       let acceptedPhysical = 0;
       for (let index = 0; index <= limits.records; index++) {
-        const text = line(phase(T, 1 + index % 4096, {
-          pid: 1 + Math.floor(index / 4096),
-        })).toString('utf8');
+        const text = line(
+          phase(T, 1 + (index % 4096), {
+            pid: 1 + Math.floor(index / 4096),
+          }),
+        ).toString('utf8');
         const chunks = fragmented ? text.match(/[\s\S]{1,10}/g) : [text];
         const before = reporter.capture.records;
         const framed = chunks.map((part) => `[WebServer] ${part}`);
@@ -599,7 +842,9 @@ export default class Companion {
           expect(reporter.capture.faults.has('truncated')).toBe(true);
           if (fragmented) {
             expect(reporter.capture.records).toBeLessThan(limits.records);
-            expect(acceptedPhysical + Buffer.byteLength(framed.join(''), 'utf8')).toBeGreaterThan(limits.events);
+            expect(acceptedPhysical + Buffer.byteLength(framed.join(''), 'utf8')).toBeGreaterThan(
+              limits.events,
+            );
           } else expect(reporter.capture.records).toBe(limits.records);
           break;
         }
@@ -622,8 +867,11 @@ export default class Companion {
     const control = join(runDirectory(root), 'control.ndjson');
     const existing = readFileSync(control).length;
     const probe = line({ kind: 'probe', faults: [...reporter.capture.faults].sort() });
-    put(root, 'ci-artifact/recipe-create-evidence/run/applicability.json',
-      Buffer.alloc(limits.metadata - existing - probe.length, 32));
+    put(
+      root,
+      'ci-artifact/recipe-create-evidence/run/applicability.json',
+      Buffer.alloc(limits.metadata - existing - probe.length, 32),
+    );
     reporter.capture.control({ kind: 'probe' });
     const before = readFileSync(control);
     expect(() => reporter.capture.control({ kind: 'probe' })).toThrow('truncated');
@@ -636,7 +884,9 @@ describe('independent receipt ledger and real finalizer dispatch', () => {
     const { root } = await ready();
     const retained = execute(script, ['retain', root]);
     expect(retained.status, retained.stderr).toBe(0);
-    const summary = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
+    const summary = JSON.parse(
+      readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'),
+    );
     expect(summary.state).toBe('fixture_candidate');
     expect(summary.coverage).toBe('prefix_only');
     expect(summary.receipts).toEqual([receiptValue()]);
@@ -644,7 +894,17 @@ describe('independent receipt ledger and real finalizer dispatch', () => {
     expect(summary.conformance.rejected).toBeGreaterThan(0);
   });
 
-  it.each(['nonce', 'worker', 'retry', 'save', 'missing', 'duplicate', 'key', 'identity', 'repeat'])('refuses raw %s corruption without changing the prior onTestEnd ledger', async (mode) => {
+  it.each([
+    'nonce',
+    'worker',
+    'retry',
+    'save',
+    'missing',
+    'duplicate',
+    'key',
+    'identity',
+    'repeat',
+  ])('refuses raw %s corruption without changing the prior onTestEnd ledger', async (mode) => {
     const { root } = await ready();
     const ledger = readFileSync(join(runDirectory(root), 'ledger.ndjson'));
     const path = join(root, 'playwright-report/results.json');
@@ -659,7 +919,10 @@ describe('independent receipt ledger and real finalizer dispatch', () => {
     result.attachments[0].body = Buffer.from(JSON.stringify(value)).toString('base64');
     if (mode === 'missing') result.attachments = [];
     if (mode === 'duplicate') result.attachments.push(result.attachments[0]);
-    if (mode === 'key') result.attachments[0].body = Buffer.from('{"schema":1,' + JSON.stringify(value).slice(1)).toString('base64');
+    if (mode === 'key')
+      result.attachments[0].body = Buffer.from(
+        '{"schema":1,' + JSON.stringify(value).slice(1),
+      ).toString('base64');
     if (mode === 'identity') spec.id = 'other-test';
     if (mode === 'repeat') raw.config.projects[0].repeatEach = 2;
     writeFileSync(path, line(raw));
@@ -679,24 +942,44 @@ describe('independent receipt ledger and real finalizer dispatch', () => {
 });
 
 describe('named source counterfactuals through the installed adapter and real finalizer', () => {
-  it.each(['public-lifecycle', 'literal-classifier', 'collapsed-discriminators', 'lost-fault-snapshot'])(
+  it.each([
+    'public-lifecycle',
+    'literal-classifier',
+    'collapsed-discriminators',
+    'lost-fault-snapshot',
+  ])(
     'kills %s at the same named assertion as its intact positive control',
     async (kind) => {
       const intact = await counterfactualScene(kind, reporterPath);
       assertScene(kind, intact);
       const mutant = await counterfactualScene(kind, counterfactualReporter(kind));
       if (kind !== 'public-lifecycle') {
-        expect(mutant.result.status, 'mutant must reach finalization, not a loader/spawn error').toBe(0);
-        const summary = JSON.parse(readFileSync(join(mutant.root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
+        expect(
+          mutant.result.status,
+          'mutant must reach finalization, not a loader/spawn error',
+        ).toBe(0);
+        const summary = JSON.parse(
+          readFileSync(
+            join(mutant.root, 'playwright-report/recipe-create-evidence/summary.json'),
+            'utf8',
+          ),
+        );
         expect(summary.state).toBe('fixture_candidate');
       }
-      const assertion = kind === 'public-lifecycle' ? 'public-adapter-capture-initialized' :
-        `source-control-${kind}-must-refuse`;
+      const assertion =
+        kind === 'public-lifecycle'
+          ? 'public-adapter-capture-initialized'
+          : `source-control-${kind}-must-refuse`;
       expect(() => assertScene(kind, mutant)).toThrow(assertion);
-      console.info(JSON.stringify({
-        event: 'recipe_create_source_counterfactual', kind, assertion,
-        intact: 'passed', mutant: 'named_assertion_rejected',
-      }));
+      console.info(
+        JSON.stringify({
+          event: 'recipe_create_source_counterfactual',
+          kind,
+          assertion,
+          intact: 'passed',
+          mutant: 'named_assertion_rejected',
+        }),
+      );
     },
     30_000,
   );
@@ -704,27 +987,47 @@ describe('named source counterfactuals through the installed adapter and real fi
 
 describe('compiled probe boundary controls (not production bundle proof)', () => {
   it('admits only original registration shapes, denying extra top-level work', () => {
-    const body = '"use strict";var t={};t.id=2;t.ids=[2];t.modules={9:(m)=>{m.exports=require("node:fs")}};var r=require("../webpack-runtime.js");r.C(t);var e=r.X(0,[3],()=>r(r.s=1));module.exports=e;';
-    const file = (text) => ({ path: resolve('ci-artifact', 'synthetic-entry.js'), bytes: Buffer.from(text) });
+    const body =
+      '"use strict";var t={};t.id=2;t.ids=[2];t.modules={9:(m)=>{m.exports=require("node:fs")}};var r=require("../webpack-runtime.js");r.C(t);var e=r.X(0,[3],()=>r(r.s=1));module.exports=e;';
+    const file = (text) => ({
+      path: resolve('ci-artifact', 'synthetic-entry.js'),
+      bytes: Buffer.from(text),
+    });
     expect(registration(file(body)).modules.map((m) => m.id)).toEqual(['9']);
     for (const mutant of [
       'process.exit();' + body,
       body.replace('r.C(t);', 'r.X(0,[],()=>{});r.C(t);'),
       body.replace('r.C(t);', 'r.C(t);require("node:http");'),
       body.replace('t.id=2;', 't.id=sideEffect();'),
-    ]) expect(() => registration(file(mutant))).toThrow('unsupported');
+    ])
+      expect(() => registration(file(mutant))).toThrow('unsupported');
   });
 
   it('uses a closed child environment with all five cases, without ambient credentials or a DB', () => {
-    expect(cases).toEqual(['valid', 'missing_bypass', 'changed_bypass', 'missing_url', 'changed_url']);
+    expect(cases).toEqual([
+      'valid',
+      'missing_bypass',
+      'changed_bypass',
+      'missing_url',
+      'changed_url',
+    ]);
     expect(childEnvironment('missing_bypass')).not.toHaveProperty('NEXT_PUBLIC_DEV_AUTH_BYPASS');
     expect(childEnvironment('changed_bypass').NEXT_PUBLIC_DEV_AUTH_BYPASS).toBe('0');
     expect(childEnvironment('missing_url')).not.toHaveProperty('NEXT_PUBLIC_APP_URL');
     expect(childEnvironment('changed_url').NEXT_PUBLIC_APP_URL).toBe('http://localhost:3001');
-    expect(Object.keys(childEnvironment('valid')).sort()).toEqual([
-      'CI', 'E2E_DISPOSABLE_DATABASE', 'E2E_IDENTITY_SELECTOR', 'GITHUB_ACTIONS', 'GITHUB_JOB',
-      'NEXT_PUBLIC_APP_URL', 'NEXT_PUBLIC_DEV_AUTH_BYPASS', 'RECIPE_CREATE_CI_DIAGNOSTICS', 'SKIP_ENV_VALIDATION',
-    ].sort());
+    expect(Object.keys(childEnvironment('valid')).sort()).toEqual(
+      [
+        'CI',
+        'E2E_DISPOSABLE_DATABASE',
+        'E2E_IDENTITY_SELECTOR',
+        'GITHUB_ACTIONS',
+        'GITHUB_JOB',
+        'NEXT_PUBLIC_APP_URL',
+        'NEXT_PUBLIC_DEV_AUTH_BYPASS',
+        'RECIPE_CREATE_CI_DIAGNOSTICS',
+        'SKIP_ENV_VALIDATION',
+      ].sort(),
+    );
   });
 
   it('does not score a spawn, loader, malformed or empty failure as an intended negative', () => {
@@ -732,7 +1035,8 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       { error: new Error('spawn'), status: null, signal: null },
       { status: 1, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.from('unsupported\n') },
       { status: 0, signal: null, stdout: Buffer.from('{}\n'), stderr: Buffer.alloc(0) },
-    ]) expect(() => verifyChild('missing_url', result)).toThrow('compiled_integrity');
+    ])
+      expect(() => verifyChild('missing_url', result)).toThrow('compiled_integrity');
   });
 
   it('requires positive binding/operation controls before scoring the named fold counterfactual', () => {
@@ -741,32 +1045,59 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       phase(),
       phase(T, 3, { phase: 'action_settled', outcome: 'ok' }),
       { ...phase(T, 4), invocation: 2, attribution: 'unlinked' },
-      { ...phase(T, 5), invocation: 2, attribution: 'unlinked', phase: 'action_settled', outcome: 'threw' },
+      {
+        ...phase(T, 5),
+        invocation: 2,
+        attribution: 'unlinked',
+        phase: 'action_settled',
+        outcome: 'threw',
+      },
     ];
     for (const r of success.filter((r) => r.attribution === 'unlinked')) {
       delete r.fixture;
       delete r.fixture_nonce;
     }
-    const rejected = { v: 2, coverage: 'prefix_only', event: 'recipe_create_ci_capture',
-      state: 'activation_rejected', reason: 'venue_mismatch' };
+    const rejected = {
+      v: 2,
+      coverage: 'prefix_only',
+      event: 'recipe_create_ci_capture',
+      state: 'activation_rejected',
+      reason: 'venue_mismatch',
+    };
     const response = (name, original, mutant = success) => ({
-      status: 0, signal: null,
-      stdout: line({ v: 1, case: name, bound: true, operation: true, asyncBaseline: false,
-        registrations: 2, mutantRegistrations: 2 }),
+      status: 0,
+      signal: null,
+      stdout: line({
+        v: 1,
+        case: name,
+        bound: true,
+        operation: true,
+        asyncBaseline: false,
+        registrations: 2,
+        mutantRegistrations: 2,
+      }),
       stderr: Buffer.concat([...original, ...mutant].map(line)),
     });
-    expect(verifyChild('valid', response('valid', success)).foldedCounterfactualRejected).toBe(false);
-    expect(verifyChild('missing_url', response('missing_url', [rejected])).foldedCounterfactualRejected).toBe(true);
-    expect(() => verifyChild('missing_url', response('missing_url', success)))
-      .toThrow('compiled-runtime-declaration-refused');
-    expect(() => verifyChild('missing_url', response('missing_url', [rejected], [rejected])))
-      .toThrow('compiled_integrity');
+    expect(verifyChild('valid', response('valid', success)).foldedCounterfactualRejected).toBe(
+      false,
+    );
+    expect(
+      verifyChild('missing_url', response('missing_url', [rejected])).foldedCounterfactualRejected,
+    ).toBe(true);
+    expect(() => verifyChild('missing_url', response('missing_url', success))).toThrow(
+      'compiled-runtime-declaration-refused',
+    );
+    expect(() =>
+      verifyChild('missing_url', response('missing_url', [rejected], [rejected])),
+    ).toThrow('compiled_integrity');
   });
 
   it('retains exact source hashes rather than claiming source absence from an empty population', () => {
     const root = fixture();
     expect(sourceState(root).hashes).toHaveLength(3);
-    expect(sourceState(root).hashes[0]).toBe(digest(readFileSync(join(root, 'src/server/recipes/actions.ts'))));
+    expect(sourceState(root).hashes[0]).toBe(
+      digest(readFileSync(join(root, 'src/server/recipes/actions.ts'))),
+    );
     const path = relative(root, join(root, 'src/server/recipes/actions.ts'));
     unlinkSync(join(root, path));
     expect(() => sourceState(root)).toThrow();

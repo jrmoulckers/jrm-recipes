@@ -98,7 +98,8 @@ export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex'
 export const line = (value) => Buffer.from(`${JSON.stringify(value)}\n`, 'utf8');
 const int = (v, min = 0, max = Number.MAX_SAFE_INTEGER) =>
   Number.isSafeInteger(v) && v >= min && v <= max;
-const number = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
+const number = (v) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
 const nonce = (v) => int(v, 1000000000000, 9999999999999);
 
 function dataObject(value) {
@@ -113,12 +114,18 @@ function dataObject(value) {
 }
 
 function keys(value, expected) {
-  return Object.keys(value).length === expected.length && expected.every((key) => Object.hasOwn(value, key));
+  return (
+    Object.keys(value).length === expected.length &&
+    expected.every((key) => Object.hasOwn(value, key))
+  );
 }
-const sameRecord = (a, b) => !!a && !!b &&
-  keys(a, Object.keys(b)) && Object.keys(a).every((key) => Object.is(a[key], b[key]));
-const faultList = (value) => Array.isArray(value) && value.length <= faults.length &&
-  value.every((code) => faults.includes(code)) && new Set(value).size === value.length;
+const sameRecord = (a, b) =>
+  !!a && !!b && keys(a, Object.keys(b)) && Object.keys(a).every((key) => Object.is(a[key], b[key]));
+const faultList = (value) =>
+  Array.isArray(value) &&
+  value.length <= faults.length &&
+  value.every((code) => faults.includes(code)) &&
+  new Set(value).size === value.length;
 
 function diagnosticEnvelope(text) {
   if (Buffer.byteLength(text, 'utf8') > limits.candidate) fail('truncated');
@@ -181,8 +188,11 @@ function diagnosticEnvelope(text) {
       // Nested objects and strings containing marker text are not discriminators.
       if (key === 'event' || key === 'coverage') {
         const value = JSON.parse(token);
-        if (key === 'event' && typeof value === 'string' && value.startsWith('recipe_create_ci_') ||
-          key === 'coverage' && value === 'prefix_only') candidate = true;
+        if (
+          (key === 'event' && typeof value === 'string' && value.startsWith('recipe_create_ci_')) ||
+          (key === 'coverage' && value === 'prefix_only')
+        )
+          candidate = true;
       }
       whitespace();
       if (text[offset] === '}') break;
@@ -212,25 +222,34 @@ export function decode(value) {
   if (
     positioned &&
     !(int(r.pid, 1, 2147483647) && number(r.origin_ms) && int(r.seq, 1, 4096) && int(r.mono_us))
-  ) return;
+  )
+    return;
   if (r.event === 'recipe_create_ci_phase') {
     const linked = r.attribution === 'fixture_candidate' || r.attribution === 'ambiguous';
     const expected = [...envelope, ...position, 'invocation', 'phase', 'outcome', 'attribution'];
     if (linked) expected.push('fixture', 'fixture_nonce');
     if (
-      !positioned || !keys(r, expected) || !int(r.invocation, 1, 256) ||
-      !phases.includes(r.phase) || !['reached', 'ok', 'refused', 'threw'].includes(r.outcome) ||
+      !positioned ||
+      !keys(r, expected) ||
+      !int(r.invocation, 1, 256) ||
+      !phases.includes(r.phase) ||
+      !['reached', 'ok', 'refused', 'threw'].includes(r.outcome) ||
       (r.phase === 'action_settled' ? r.outcome === 'reached' : r.outcome !== 'reached') ||
       (linked ? r.fixture !== 1180 || !nonce(r.fixture_nonce) : r.attribution !== 'unlinked')
-    ) return;
+    )
+      return;
     return r;
   }
   if (r.event === 'recipe_create_ci_attribution') {
     if (
-      !positioned || !keys(r, [...envelope, ...position, 'fixture', 'fixture_nonce', 'attribution', 'reason']) ||
-      r.fixture !== 1180 || !nonce(r.fixture_nonce) || r.attribution !== 'ambiguous' ||
+      !positioned ||
+      !keys(r, [...envelope, ...position, 'fixture', 'fixture_nonce', 'attribution', 'reason']) ||
+      r.fixture !== 1180 ||
+      !nonce(r.fixture_nonce) ||
+      r.attribution !== 'ambiguous' ||
       r.reason !== 'duplicate_nonce'
-    ) return;
+    )
+      return;
     return r;
   }
   if (r.event !== 'recipe_create_ci_capture' || !reasons.includes(r.reason)) return;
@@ -243,7 +262,8 @@ export function decode(value) {
     capture_error: ['runtime_unavailable', 'schema', 'clock', 'short_write', 'sink'],
   };
   if (!Object.hasOwn(allowed, r.state) || !allowed[r.state].includes(r.reason)) return;
-  if (!positioned && !['activation_rejected', 'unsupported', 'capture_error'].includes(r.state)) return;
+  if (!positioned && !['activation_rejected', 'unsupported', 'capture_error'].includes(r.state))
+    return;
   return r;
 }
 
@@ -256,12 +276,20 @@ export function receipt(bytes, worker, retry) {
     fail('receipt_integrity');
   }
   if (
-    !r || !Buffer.from(JSON.stringify(r), 'utf8').equals(bytes) ||
+    !r ||
+    !Buffer.from(JSON.stringify(r), 'utf8').equals(bytes) ||
     !keys(r, ['schema', 'fixture', 'fixture_nonce', 'worker', 'retry', 'save']) ||
-    !Object.values(r).every(Number.isSafeInteger) || r.schema !== 1 || r.fixture !== 1180 ||
-    r.save !== 1 || !nonce(r.fixture_nonce) || !int(r.worker, 0, 65535) ||
-    !int(r.retry, 0, 2) || r.worker !== worker || r.retry !== retry
-  ) fail('receipt_integrity');
+    !Object.values(r).every(Number.isSafeInteger) ||
+    r.schema !== 1 ||
+    r.fixture !== 1180 ||
+    r.save !== 1 ||
+    !nonce(r.fixture_nonce) ||
+    !int(r.worker, 0, 65535) ||
+    !int(r.retry, 0, 2) ||
+    r.worker !== worker ||
+    r.retry !== retry
+  )
+    fail('receipt_integrity');
   return r;
 }
 
@@ -286,7 +314,8 @@ export function readBounded(root, path, max) {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.ino !== before.ino || stat.dev !== before.dev || stat.size > max) fail('capture_failed');
+    if (!stat.isFile() || stat.ino !== before.ino || stat.dev !== before.dev || stat.size > max)
+      fail('capture_failed');
     const bytes = readFileSync(fd);
     const after = fstatSync(fd);
     if (bytes.length > max || after.size !== bytes.length || after.nlink !== 1) fail('truncated');
@@ -300,7 +329,11 @@ export function createOwned(root, path) {
   path = ownedPath(root, path);
   mkdirSync(dirname(path), { recursive: true });
   ownedPath(root, path);
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
+  const fd = openSync(
+    path,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+    0o600,
+  );
   const stat = fstatSync(fd);
   if (!stat.isFile() || stat.nlink !== 1) {
     closeSync(fd);
@@ -341,7 +374,8 @@ const consumerPaths = [
   'src/server/recipes/mutations.ts',
   'tests/e2e/bug-1180.spec.ts',
 ];
-const diagnostic = /recipe_create_ci_|recipe-create-ci-fixture-key|create-ci-diagnostics|__heirloomCreateCi|\bobserveCreateRecipe\b|\brecordCreatePhase\b|\bretainCreateFixtureKey\b/;
+const diagnostic =
+  /recipe_create_ci_|recipe-create-ci-fixture-key|create-ci-diagnostics|__heirloomCreateCi|\bobserveCreateRecipe\b|\brecordCreatePhase\b|\bretainCreateFixtureKey\b/;
 const formatRoster = Object.freeze([
   'scripts/recipe-create-compiled-probe.mjs',
   'scripts/recipe-create-evidence.mjs',
@@ -394,7 +428,8 @@ async function reportCanonicalFormat(root) {
   let commit;
   try {
     commit = execFileSync('git', ['rev-parse', '--verify', 'HEAD'], {
-      cwd: root, encoding: 'utf8',
+      cwd: root,
+      encoding: 'utf8',
     }).trim();
     if (!/^[0-9a-f]{40}$/.test(commit)) throw new FormatReportFault('source');
   } catch {
@@ -406,8 +441,15 @@ async function reportCanonicalFormat(root) {
     if (bytes.length > 6 * 1024) throw new FormatReportFault('oversize');
     frames.push(bytes);
   };
-  frame({ kind: 'begin', v: 1, commit, files: formatRoster.length, node: process.versions.node,
-    prettier: prettier.version, tailwind: tailwindVersion });
+  frame({
+    kind: 'begin',
+    v: 1,
+    commit,
+    files: formatRoster.length,
+    node: process.versions.node,
+    prettier: prettier.version,
+    tailwind: tailwindVersion,
+  });
   for (const file of formatRoster) {
     let original;
     try {
@@ -427,34 +469,63 @@ async function reportCanonicalFormat(root) {
         throw new FormatReportFault('config');
       }
       config = await prettier.resolveConfig(path, { editorconfig: true });
-      if (!config || !(await prettier.getFileInfo(path, {
-        ignorePath: join(root, '.prettierignore'), resolveConfig: true,
-      })).inferredParser) throw new FormatReportFault('config');
-      formatted = Buffer.from(await prettier.format(original.toString('utf8'), {
-        ...config, filepath: path,
-      }), 'utf8');
+      if (
+        !config ||
+        !(
+          await prettier.getFileInfo(path, {
+            ignorePath: join(root, '.prettierignore'),
+            resolveConfig: true,
+          })
+        ).inferredParser
+      )
+        throw new FormatReportFault('config');
+      formatted = Buffer.from(
+        await prettier.format(original.toString('utf8'), {
+          ...config,
+          filepath: path,
+        }),
+        'utf8',
+      );
     } catch {
       throw new FormatReportFault('config');
     }
     if (formatted.length > limits.member) throw new FormatReportFault('oversize');
     const encoded = formatted.toString('base64');
     const chunks = Math.ceil(encoded.length / 4096);
-    frame({ kind: 'file', file, originalBytes: original.length, originalSha256: digest(original),
-      formattedBytes: formatted.length, formattedSha256: digest(formatted),
-      configSha256: digest(Buffer.from(JSON.stringify(config), 'utf8')), chunks });
+    frame({
+      kind: 'file',
+      file,
+      originalBytes: original.length,
+      originalSha256: digest(original),
+      formattedBytes: formatted.length,
+      formattedSha256: digest(formatted),
+      configSha256: digest(Buffer.from(JSON.stringify(config), 'utf8')),
+      chunks,
+    });
     for (let index = 0; index < chunks; index++) {
-      frame({ kind: 'chunk', file, index, chunks, data: encoded.slice(index * 4096, (index + 1) * 4096) });
+      frame({
+        kind: 'chunk',
+        file,
+        index,
+        chunks,
+        data: encoded.slice(index * 4096, (index + 1) * 4096),
+      });
     }
   }
   const prefix = Buffer.concat(frames);
-  frame({ kind: 'end', files: formatRoster.length, records: frames.length + 1,
-    bytesBeforeEnd: prefix.length, sha256: digest(prefix) });
+  frame({
+    kind: 'end',
+    files: formatRoster.length,
+    records: frames.length + 1,
+    bytesBeforeEnd: prefix.length,
+    sha256: digest(prefix),
+  });
   const report = Buffer.concat(frames);
   if (report.length > 1024 * 1024) throw new FormatReportFault('oversize');
   try {
     for (const bytes of frames) {
       await new Promise((done, reject) => {
-        process.stdout.write(bytes, (error) => error ? reject(error) : done());
+        process.stdout.write(bytes, (error) => (error ? reject(error) : done()));
       });
     }
   } catch {
@@ -466,18 +537,39 @@ export function sourceState(root = repository) {
   const consumers = consumerPaths.map((path) => parseSource(root, path));
   const present = existsSync(ownedPath(root, join(root, helperPath)));
   if (!present) {
-    if (consumers.some(({ bytes }) => diagnostic.test(bytes.toString('utf8')))) fail('source_mismatch');
-    const actions = visit(consumers[0].ast, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'createRecipeAction');
+    if (consumers.some(({ bytes }) => diagnostic.test(bytes.toString('utf8'))))
+      fail('source_mismatch');
+    const actions = visit(
+      consumers[0].ast,
+      (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'createRecipeAction',
+    );
     const statement = actions[0]?.body?.statements[0];
-    if (actions.length !== 1 || !actions[0].body || actions[0].body.statements.length !== 1 ||
-      !ts.isReturnStatement(statement) || !statement.expression ||
-      !ts.isCallExpression(statement.expression) || !ts.isIdentifier(statement.expression.expression) ||
-      statement.expression.expression.text !== 'runCreateRecipe') fail('source_mismatch');
+    if (
+      actions.length !== 1 ||
+      !actions[0].body ||
+      actions[0].body.statements.length !== 1 ||
+      !ts.isReturnStatement(statement) ||
+      !statement.expression ||
+      !ts.isCallExpression(statement.expression) ||
+      !ts.isIdentifier(statement.expression.expression) ||
+      statement.expression.expression.text !== 'runCreateRecipe'
+    )
+      fail('source_mismatch');
     return { present: false, hashes: consumers.map(({ hash }) => hash) };
   }
   const helper = parseSource(root, helperPath);
-  const exported = visit(helper.ast, (n) => ts.isFunctionDeclaration(n) && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)).map((n) => n.name?.text);
-  for (const name of ['readCreateCiRecord', 'assessCreateCiEvidence', 'observeCreateRecipe', 'recordCreatePhase']) {
+  const exported = visit(
+    helper.ast,
+    (n) =>
+      ts.isFunctionDeclaration(n) &&
+      n.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword),
+  ).map((n) => n.name?.text);
+  for (const name of [
+    'readCreateCiRecord',
+    'assessCreateCiEvidence',
+    'observeCreateRecipe',
+    'recordCreatePhase',
+  ]) {
     if (exported.filter((item) => item === name).length !== 1) fail('source_mismatch');
   }
   for (const [index, names] of [
@@ -485,29 +577,55 @@ export function sourceState(root = repository) {
     [1, ['recordCreatePhase']],
   ]) {
     const ast = consumers[index].ast;
-    const imports = visit(ast, (n) => ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && n.moduleSpecifier.text === './create-ci-diagnostics');
+    const imports = visit(
+      ast,
+      (n) =>
+        ts.isImportDeclaration(n) &&
+        ts.isStringLiteral(n.moduleSpecifier) &&
+        n.moduleSpecifier.text === './create-ci-diagnostics',
+    );
     if (imports.length !== 1) fail('source_mismatch');
     const bindings = imports[0].importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings) || bindings.elements.length !== names.length) fail('source_mismatch');
+    if (!bindings || !ts.isNamedImports(bindings) || bindings.elements.length !== names.length)
+      fail('source_mismatch');
     for (const name of names) {
-      if (!bindings.elements.some((e) => !e.propertyName && e.name.text === name)) fail('source_mismatch');
-      if (!visit(ast, (n) => ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === name).length) fail('source_mismatch');
+      if (!bindings.elements.some((e) => !e.propertyName && e.name.text === name))
+        fail('source_mismatch');
+      if (
+        !visit(
+          ast,
+          (n) =>
+            ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === name,
+        ).length
+      )
+        fail('source_mismatch');
     }
   }
   const spec = consumers[2].ast;
-  const declarations = visit(spec, (n) => ts.isCallExpression(n) &&
-    ts.isIdentifier(n.expression) && n.expression.text === 'test' &&
-    ts.isStringLiteral(n.arguments[0]) && n.arguments[0].text === selected.title);
+  const declarations = visit(
+    spec,
+    (n) =>
+      ts.isCallExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      n.expression.text === 'test' &&
+      ts.isStringLiteral(n.arguments[0]) &&
+      n.arguments[0].text === selected.title,
+  );
   if (
     declarations.length !== 1 ||
     texts(spec).filter((text) => text === selected.title).length !== 1 ||
     texts(spec).filter((text) => text === selected.attachment).length !== 1 ||
-    visit(spec, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'retainCreateFixtureKey').length !== 1 ||
+    visit(spec, (n) => ts.isFunctionDeclaration(n) && n.name?.text === 'retainCreateFixtureKey')
+      .length !== 1 ||
     !diagnostic.test(helper.bytes.toString('utf8'))
-  ) fail('source_mismatch');
+  )
+    fail('source_mismatch');
   const position = spec.getLineAndCharacterOfPosition(declarations[0].getStart());
-  return { present: true, hashes: [helper.hash, ...consumers.map(({ hash }) => hash)],
-    selection: { line: position.line + 1, column: position.character + 1 } };
+  return {
+    present: true,
+    hashes: [helper.hash, ...consumers.map(({ hash }) => hash)],
+    selection: { line: position.line + 1, column: position.character + 1 },
+  };
 }
 
 export function scanBuild(root = repository) {
@@ -515,7 +633,9 @@ export function scanBuild(root = repository) {
   let expanded = 0;
   let bytes = 0;
   function walk(directory) {
-    for (const entry of readdirSync(ownedPath(root, directory), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
+    for (const entry of readdirSync(ownedPath(root, directory), { withFileTypes: true }).sort(
+      (a, b) => a.name.localeCompare(b.name, 'en'),
+    )) {
       const path = ownedPath(root, join(directory, entry.name));
       const stat = lstatSync(path);
       if (stat.isSymbolicLink()) fail('artifact_mismatch');
@@ -541,7 +661,7 @@ export function scanBuild(root = repository) {
 export function applicability(root = repository, build = scanBuild(root)) {
   const source = sourceState(root);
   const markers = build.files.filter(({ bytes }) => diagnostic.test(bytes.toString('utf8')));
-  if (source.present !== (markers.length > 0)) fail('artifact_mismatch');
+  if (source.present !== markers.length > 0) fail('artifact_mismatch');
   return {
     present: source.present,
     source: source.hashes,
@@ -569,7 +689,9 @@ export function metadataWrite(root, name, value) {
 }
 export function metadataRead(root, name) {
   if (metadataBytes(root) > limits.metadata) fail('truncated');
-  return JSON.parse(readBounded(root, join(runDirectory(root), name), limits.metadata).toString('utf8'));
+  return JSON.parse(
+    readBounded(root, join(runDirectory(root), name), limits.metadata).toString('utf8'),
+  );
 }
 
 export class Capture {
@@ -593,9 +715,11 @@ export class Capture {
     this.control({ kind: 'begin' });
   }
   append(name, bytes) {
-    if (name !== 'events.ndjson' && metadataBytes(this.root) + bytes.length > limits.metadata) fail('truncated');
+    if (name !== 'events.ndjson' && metadataBytes(this.root) + bytes.length > limits.metadata)
+      fail('truncated');
     const fd = this.fds[name];
-    if (!int(fd) || fstatSync(fd).nlink !== 1 || writeSync(fd, bytes) !== bytes.length) fail('capture_failed');
+    if (!int(fd) || fstatSync(fd).nlink !== 1 || writeSync(fd, bytes) !== bytes.length)
+      fail('capture_failed');
   }
   control(value) {
     const bytes = line({ ...value, faults: this.faultCodes() });
@@ -636,8 +760,9 @@ export class Capture {
       const end = newline === -1 ? text.length : newline + 1;
       const fragment = text.slice(offset, end);
       offset = end;
-      const prefix = ['[WebServer] ', '\u001b[2m[WebServer] \u001b[22m']
-        .find((value) => fragment.startsWith(value));
+      const prefix = ['[WebServer] ', '\u001b[2m[WebServer] \u001b[22m'].find((value) =>
+        fragment.startsWith(value),
+      );
       if (prefix === undefined) {
         this.fault('framing');
         continue;
@@ -673,14 +798,21 @@ export class Capture {
       }
       if (!envelope.candidate) continue;
       const record = decode(envelope.value);
-      if (envelope.duplicate || !record || !line(record).equals(Buffer.from(candidate, 'utf8')) ||
-        Buffer.byteLength(candidate, 'utf8') > limits.line) {
+      if (
+        envelope.duplicate ||
+        !record ||
+        !line(record).equals(Buffer.from(candidate, 'utf8')) ||
+        Buffer.byteLength(candidate, 'utf8') > limits.line
+      ) {
         this.fault('schema');
         continue;
       }
       const encoded = line(record);
-      if (this.records === limits.records || this.bytes + physical > limits.events ||
-        this.eventBytes + encoded.length > limits.events) {
+      if (
+        this.records === limits.records ||
+        this.bytes + physical > limits.events ||
+        this.eventBytes + encoded.length > limits.events
+      ) {
         this.fault('truncated');
         continue;
       }
@@ -702,14 +834,29 @@ export class Capture {
     if (!isSelected(test, this.root)) return;
     if (this.ended) this.fault('late');
     if (this.receipts === limits.receipts) fail('receipt_integrity');
-    if (test.repeatEachIndex !== 0 || !int(result.workerIndex, 0, 65535) || !int(result.retry, 0, 2)) fail('receipt_integrity');
+    if (
+      test.repeatEachIndex !== 0 ||
+      !int(result.workerIndex, 0, 65535) ||
+      !int(result.retry, 0, 2)
+    )
+      fail('receipt_integrity');
     const bytes = attachmentBytes(this.root, result.attachments);
     const value = receipt(bytes, result.workerIndex, result.retry);
-    if (typeof test.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(test.id) ||
-      !int(test.location.line, 1) || !int(test.location.column, 1)) fail('receipt_integrity');
-    const checkpoint = line({ receipt: value, sha256: digest(bytes),
-      id: test.id, line: test.location.line, column: test.location.column,
-      faults: this.faultCodes() });
+    if (
+      typeof test.id !== 'string' ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(test.id) ||
+      !int(test.location.line, 1) ||
+      !int(test.location.column, 1)
+    )
+      fail('receipt_integrity');
+    const checkpoint = line({
+      receipt: value,
+      sha256: digest(bytes),
+      id: test.id,
+      line: test.location.line,
+      column: test.location.column,
+      faults: this.faultCodes(),
+    });
     if (checkpoint.length > limits.line) fail('truncated');
     this.append('ledger.ndjson', checkpoint);
     this.receipts++;
@@ -731,21 +878,27 @@ export class Capture {
 }
 
 export function isSelected(test, root = repository) {
-  return test.title === selected.title &&
+  return (
+    test.title === selected.title &&
     typeof test.location?.file === 'string' &&
     resolve(test.location.file) === join(root, 'tests', 'e2e', selected.file) &&
-    test.parent?.project()?.name === selected.project;
+    test.parent?.project()?.name === selected.project
+  );
 }
 
 export function attachmentBytes(root, attachments) {
   if (!Array.isArray(attachments)) fail('receipt_integrity');
   const matches = attachments.filter((item) => item.name === selected.attachment);
-  if (matches.length !== 1 || matches[0].contentType !== 'application/json') fail('receipt_integrity');
+  if (matches.length !== 1 || matches[0].contentType !== 'application/json')
+    fail('receipt_integrity');
   const item = matches[0];
   if (Buffer.isBuffer(item.body) && item.path === undefined) return item.body;
   if (typeof item.body === 'string' && item.path === undefined) {
-    if (item.body.length > Math.ceil(limits.line / 3) * 4 ||
-      !/^[A-Za-z0-9+/]*={0,2}$/.test(item.body)) fail('receipt_integrity');
+    if (
+      item.body.length > Math.ceil(limits.line / 3) * 4 ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(item.body)
+    )
+      fail('receipt_integrity');
     const bytes = Buffer.from(item.body, 'base64');
     if (bytes.toString('base64') !== item.body) fail('receipt_integrity');
     return bytes;
@@ -760,8 +913,12 @@ export function attachmentBytes(root, attachments) {
 function ndjson(root, name, max) {
   const bytes = readBounded(root, join(runDirectory(root), name), max);
   if (bytes.length && bytes.at(-1) !== 10) fail('partial');
-  const maximum = name === 'events.ndjson' ? limits.records :
-    name === 'ledger.ndjson' ? limits.receipts : faults.length + 2;
+  const maximum =
+    name === 'events.ndjson'
+      ? limits.records
+      : name === 'ledger.ndjson'
+        ? limits.receipts
+        : faults.length + 2;
   const records = [];
   try {
     let offset = 0;
@@ -790,10 +947,15 @@ export function rawSelected(report, root = repository) {
     if (!Array.isArray(suites)) fail('receipt_integrity');
     for (const suite of suites) {
       for (const spec of suite.specs ?? []) {
-        if (spec.title !== selected.title || typeof spec.file !== 'string' ||
-          resolve(report.config.rootDir, spec.file) !== join(root, 'tests', 'e2e', selected.file)) continue;
+        if (
+          spec.title !== selected.title ||
+          typeof spec.file !== 'string' ||
+          resolve(report.config.rootDir, spec.file) !== join(root, 'tests', 'e2e', selected.file)
+        )
+          continue;
         for (const test of spec.tests ?? []) {
-          if (test.projectName === selected.project) found.push({ ...test, id: spec.id, line: spec.line, column: spec.column });
+          if (test.projectName === selected.project)
+            found.push({ ...test, id: spec.id, line: spec.line, column: spec.column });
         }
       }
       walk(suite.suites ?? []);
@@ -807,18 +969,32 @@ export function rawSelected(report, root = repository) {
 export function compareReceipts(root, report, ledger) {
   const actual = rawSelected(report, root);
   const results = actual.results;
-  if (!Array.isArray(results) || !results.length || results.length > limits.receipts || results.length !== ledger.length) fail('receipt_integrity');
+  if (
+    !Array.isArray(results) ||
+    !results.length ||
+    results.length > limits.receipts ||
+    results.length !== ledger.length
+  )
+    fail('receipt_integrity');
   const seen = new Set();
   return results.map((result, index) => {
     const bytes = attachmentBytes(root, result.attachments);
     const value = receipt(bytes, result.workerIndex, result.retry);
     const entry = ledger[index];
-    if (!entry || !keys(entry, ['receipt', 'sha256', 'id', 'line', 'column', 'faults']) ||
-      !faultList(entry.faults) || entry.faults.length !== 0 ||
-      actual.id !== entry.id || actual.line !== entry.line || actual.column !== entry.column ||
+    if (
+      !entry ||
+      !keys(entry, ['receipt', 'sha256', 'id', 'line', 'column', 'faults']) ||
+      !faultList(entry.faults) ||
+      entry.faults.length !== 0 ||
+      actual.id !== entry.id ||
+      actual.line !== entry.line ||
+      actual.column !== entry.column ||
       digest(bytes) !== entry.sha256 ||
-      !line(value).equals(line(entry.receipt)) || result.retry !== index ||
-      seen.has(value.fixture_nonce)) fail('receipt_integrity');
+      !line(value).equals(line(entry.receipt)) ||
+      result.retry !== index ||
+      seen.has(value.fixture_nonce)
+    )
+      fail('receipt_integrity');
     seen.add(value.fixture_nonce);
     return value;
   });
@@ -830,18 +1006,44 @@ export function conformanceSamples() {
   for (const phase of phases) {
     for (const outcome of ['reached', 'ok', 'refused', 'threw']) {
       for (const attribution of ['unlinked', 'fixture_candidate', 'ambiguous']) {
-        samples.push({ ...p, event: 'recipe_create_ci_phase', invocation: 1, phase, outcome, attribution,
-          ...(attribution === 'unlinked' ? {} : { fixture: 1180, fixture_nonce: 1234567890123 }) });
+        samples.push({
+          ...p,
+          event: 'recipe_create_ci_phase',
+          invocation: 1,
+          phase,
+          outcome,
+          attribution,
+          ...(attribution === 'unlinked' ? {} : { fixture: 1180, fixture_nonce: 1234567890123 }),
+        });
       }
     }
   }
-  for (const state of ['enabled', 'activation_rejected', 'unsupported', 'capped', 'capture_error']) {
+  for (const state of [
+    'enabled',
+    'activation_rejected',
+    'unsupported',
+    'capped',
+    'capture_error',
+  ]) {
     for (const reason of reasons) {
       samples.push({ ...p, event: 'recipe_create_ci_capture', state, reason });
-      samples.push({ v: 2, coverage: 'prefix_only', event: 'recipe_create_ci_capture', state, reason });
+      samples.push({
+        v: 2,
+        coverage: 'prefix_only',
+        event: 'recipe_create_ci_capture',
+        state,
+        reason,
+      });
     }
   }
-  samples.push({ ...p, event: 'recipe_create_ci_attribution', fixture: 1180, fixture_nonce: 1234567890123, attribution: 'ambiguous', reason: 'duplicate_nonce' });
+  samples.push({
+    ...p,
+    event: 'recipe_create_ci_attribution',
+    fixture: 1180,
+    fixture_nonce: 1234567890123,
+    attribution: 'ambiguous',
+    reason: 'duplicate_nonce',
+  });
   const valid = samples.filter((r) => decode(r));
   for (const r of valid) {
     samples.push({ ...r, unknown: 'PRIVATE_CANARY' });
@@ -864,13 +1066,18 @@ export function conformanceSamples() {
 export async function backendContract(root) {
   if (process.env.RECIPE_CREATE_CI_DIAGNOSTICS !== undefined) fail('conformance');
   const backend = await import(pathToFileURL(join(root, helperPath)).href);
-  if (typeof backend.readCreateCiRecord !== 'function' || typeof backend.assessCreateCiEvidence !== 'function') fail('conformance');
+  if (
+    typeof backend.readCreateCiRecord !== 'function' ||
+    typeof backend.assessCreateCiEvidence !== 'function'
+  )
+    fail('conformance');
   let accepted = 0;
   let rejected = 0;
   for (const sample of conformanceSamples()) {
     const ours = decode(sample);
     const theirs = backend.readCreateCiRecord(sample);
-    if (Boolean(ours) !== Boolean(theirs) || (ours && !sameRecord(ours, theirs))) fail('conformance');
+    if (Boolean(ours) !== Boolean(theirs) || (ours && !sameRecord(ours, theirs)))
+      fail('conformance');
     if (ours) accepted++;
     else rejected++;
   }
@@ -882,14 +1089,32 @@ export function selectCandidates(backend, records, receipts) {
   const retained = [];
   for (const key of receipts) {
     const assessment = backend.assessCreateCiEvidence(records, key.fixture_nonce);
-    if (assessment.state !== 'fixture_candidate' || assessment.coverage !== 'prefix_only' ||
-      !Array.isArray(assessment.records) || !assessment.records.length ||
-      !assessment.records.every((r) => r.event === 'recipe_create_ci_phase' &&
-        r.fixture_nonce === key.fixture_nonce && r.fixture === 1180 && r.attribution === 'fixture_candidate' &&
-        records.some((original) => sameRecord(original, r)))) fail('candidate_integrity');
+    if (
+      assessment.state !== 'fixture_candidate' ||
+      assessment.coverage !== 'prefix_only' ||
+      !Array.isArray(assessment.records) ||
+      !assessment.records.length ||
+      !assessment.records.every(
+        (r) =>
+          r.event === 'recipe_create_ci_phase' &&
+          r.fixture_nonce === key.fixture_nonce &&
+          r.fixture === 1180 &&
+          r.attribution === 'fixture_candidate' &&
+          records.some((original) => sameRecord(original, r)),
+      )
+    )
+      fail('candidate_integrity');
     const candidate = assessment.records[0];
-    if (!records.some((r) => r.event === 'recipe_create_ci_capture' && r.state === 'enabled' &&
-      r.pid === candidate.pid && r.origin_ms === candidate.origin_ms)) fail('candidate_integrity');
+    if (
+      !records.some(
+        (r) =>
+          r.event === 'recipe_create_ci_capture' &&
+          r.state === 'enabled' &&
+          r.pid === candidate.pid &&
+          r.origin_ms === candidate.origin_ms,
+      )
+    )
+      fail('candidate_integrity');
     retained.push(...assessment.records);
   }
   return retained;
@@ -899,53 +1124,118 @@ export async function retain(root = repository) {
   const state = metadataRead(root, 'applicability.json');
   const actual = applicability(root);
   if (!line(state).equals(line(actual))) {
-    const fields = ['present', 'source', 'serverFiles', 'serverBytes', 'expandedBytes', 'artifact', 'selection'];
-    const changed = fields.filter((name) =>
-      !line(state?.[name] ?? null).equals(line(actual[name] ?? null)));
+    const fields = [
+      'present',
+      'source',
+      'serverFiles',
+      'serverBytes',
+      'expandedBytes',
+      'artifact',
+      'selection',
+    ];
+    const changed = fields.filter(
+      (name) => !line(state?.[name] ?? null).equals(line(actual[name] ?? null)),
+    );
     const observation = line({
       event: 'recipe_create_artifact_binding',
       changed: changed.length ? changed : ['descriptor_shape'],
       expandedBefore: int(state?.expandedBytes, 1, limits.expanded) ? state.expandedBytes : null,
       expandedAfter: actual.expandedBytes,
     });
-    if (observation.length > limits.line || metadataBytes(root) + observation.length > limits.metadata) fail('truncated');
+    if (
+      observation.length > limits.line ||
+      metadataBytes(root) + observation.length > limits.metadata
+    )
+      fail('truncated');
     if (writeSync(1, observation) !== observation.length) fail('capture_failed');
     fail('artifact_mismatch');
   }
   const output = join(root, 'playwright-report', 'recipe-create-evidence');
   if (!actual.present) {
-    writeOwned(root, join(output, 'summary.json'), line({
-      state: 'feature_absent', compiled: 'compiled_not_applicable', receipt: 'receipt_not_applicable',
-    }), limits.metadata);
+    writeOwned(
+      root,
+      join(output, 'summary.json'),
+      line({
+        state: 'feature_absent',
+        compiled: 'compiled_not_applicable',
+        receipt: 'receipt_not_applicable',
+      }),
+      limits.metadata,
+    );
     writeOwned(root, join(output, 'events.ndjson'), Buffer.alloc(0), limits.events);
     console.log('feature_absent compiled_not_applicable receipt_not_applicable');
     return;
   }
   const proof = metadataRead(root, 'compiled.json');
-  if (proof.state !== 'proved' || proof.artifact !== actual.artifact ||
-    !line(proof.cases).equals(line(['valid', 'missing_bypass', 'changed_bypass', 'missing_url', 'changed_url']))) fail('compiled_integrity');
+  if (
+    proof.state !== 'proved' ||
+    proof.artifact !== actual.artifact ||
+    !line(proof.cases).equals(
+      line(['valid', 'missing_bypass', 'changed_bypass', 'missing_url', 'changed_url']),
+    )
+  )
+    fail('compiled_integrity');
   const control = ndjson(root, 'control.ndjson', limits.metadata);
   const ledger = ndjson(root, 'ledger.ndjson', limits.metadata);
   const events = ndjson(root, 'events.ndjson', limits.events);
   const first = control.records[0];
   const last = control.records.at(-1);
-  if (!first || !keys(first, ['kind', 'faults']) || first.kind !== 'begin' ||
-    !faultList(first.faults) || first.faults.length !== 0 || control.records.length !== 2 ||
-    last?.kind !== 'end' || !keys(last, ['kind', 'records', 'bytes', 'eventBytes', 'inbound', 'streams', 'receipts', 'faults']) ||
-    !faultList(last.faults) || last.faults.length !== 0 ||
-    !['records', 'bytes', 'eventBytes', 'inbound', 'streams', 'receipts'].every((key) => int(last[key])) ||
-    last.inbound > limits.inbound || last.streams > limits.streams ||
-    last.records !== events.records.length || last.eventBytes !== events.bytes.length ||
-    last.bytes < last.eventBytes || last.bytes > limits.events ||
-    last.receipts !== ledger.records.length || last.records > limits.records) fail('capture_failed');
+  if (
+    !first ||
+    !keys(first, ['kind', 'faults']) ||
+    first.kind !== 'begin' ||
+    !faultList(first.faults) ||
+    first.faults.length !== 0 ||
+    control.records.length !== 2 ||
+    last?.kind !== 'end' ||
+    !keys(last, [
+      'kind',
+      'records',
+      'bytes',
+      'eventBytes',
+      'inbound',
+      'streams',
+      'receipts',
+      'faults',
+    ]) ||
+    !faultList(last.faults) ||
+    last.faults.length !== 0 ||
+    !['records', 'bytes', 'eventBytes', 'inbound', 'streams', 'receipts'].every((key) =>
+      int(last[key]),
+    ) ||
+    last.inbound > limits.inbound ||
+    last.streams > limits.streams ||
+    last.records !== events.records.length ||
+    last.eventBytes !== events.bytes.length ||
+    last.bytes < last.eventBytes ||
+    last.bytes > limits.events ||
+    last.receipts !== ledger.records.length ||
+    last.records > limits.records
+  )
+    fail('capture_failed');
   if (metadataBytes(root) > limits.metadata) fail('truncated');
-  const report = JSON.parse(readBounded(root, join(root, 'playwright-report', 'results.json'), limits.expanded).toString('utf8'));
-  const discovery = JSON.parse(readBounded(root, join(root, 'ci-artifact', 'playwright-discovery.json'), limits.expanded).toString('utf8'));
+  const report = JSON.parse(
+    readBounded(root, join(root, 'playwright-report', 'results.json'), limits.expanded).toString(
+      'utf8',
+    ),
+  );
+  const discovery = JSON.parse(
+    readBounded(
+      root,
+      join(root, 'ci-artifact', 'playwright-discovery.json'),
+      limits.expanded,
+    ).toString('utf8'),
+  );
   const discovered = rawSelected(discovery, root);
   const raw = rawSelected(report, root);
-  if (!Array.isArray(discovered.results) || discovered.results.length !== 0 ||
-    discovered.id !== raw.id || discovered.line !== actual.selection.line ||
-    discovered.column !== actual.selection.column) fail('receipt_integrity');
+  if (
+    !Array.isArray(discovered.results) ||
+    discovered.results.length !== 0 ||
+    discovered.id !== raw.id ||
+    discovered.line !== actual.selection.line ||
+    discovered.column !== actual.selection.column
+  )
+    fail('receipt_integrity');
   const receipts = compareReceipts(root, report, ledger.records);
   const { backend, accepted, rejected } = await backendContract(root);
   const records = events.records.map((r) => {
@@ -956,12 +1246,25 @@ export async function retain(root = repository) {
   const retained = selectCandidates(backend, records, receipts);
   const bytes = Buffer.concat(retained.map(line));
   writeOwned(root, join(output, 'events.ndjson'), bytes, limits.events);
-  writeOwned(root, join(output, 'summary.json'), line({
-    state: 'fixture_candidate', coverage: 'prefix_only', receipts,
-    records: retained.length, bytes: bytes.length,
-    observed: { records: last.records, bytes: last.bytes, inbound: last.inbound, streams: last.streams },
-    conformance: { accepted, rejected },
-  }), limits.metadata);
+  writeOwned(
+    root,
+    join(output, 'summary.json'),
+    line({
+      state: 'fixture_candidate',
+      coverage: 'prefix_only',
+      receipts,
+      records: retained.length,
+      bytes: bytes.length,
+      observed: {
+        records: last.records,
+        bytes: last.bytes,
+        inbound: last.inbound,
+        streams: last.streams,
+      },
+      conformance: { accepted, rejected },
+    }),
+    limits.metadata,
+  );
 }
 
 export async function main(args = process.argv.slice(2)) {
@@ -981,7 +1284,11 @@ export async function main(args = process.argv.slice(2)) {
         closeSync(fd);
       }
     }
-    console.log(state.present ? 'feature_present compiled_required receipt_required' : 'feature_absent compiled_not_applicable receipt_not_applicable');
+    console.log(
+      state.present
+        ? 'feature_present compiled_required receipt_required'
+        : 'feature_absent compiled_not_applicable receipt_not_applicable',
+    );
   } else if (mode === 'retain') {
     try {
       await retain(root);
@@ -989,22 +1296,31 @@ export async function main(args = process.argv.slice(2)) {
       const code = error instanceof EvidenceFault ? error.code : 'capture_failed';
       const output = join(root, 'playwright-report', 'recipe-create-evidence');
       try {
-        writeOwned(root, join(output, 'summary.json'), line({
-          state: 'unknown', coverage: 'prefix_only', reason: code,
-        }), limits.metadata);
+        writeOwned(
+          root,
+          join(output, 'summary.json'),
+          line({
+            state: 'unknown',
+            coverage: 'prefix_only',
+            reason: code,
+          }),
+          limits.metadata,
+        );
       } catch {
         console.error('recipe-create-evidence:capture_failed');
       }
       throw error;
     }
-  }
-  else fail('schema');
+  } else fail('schema');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
-    console.error(error instanceof EvidenceFault || error instanceof FormatReportFault ?
-      error.message : 'recipe-create-evidence:capture_failed');
+    console.error(
+      error instanceof EvidenceFault || error instanceof FormatReportFault
+        ? error.message
+        : 'recipe-create-evidence:capture_failed',
+    );
     process.exitCode = 1;
   });
 }
