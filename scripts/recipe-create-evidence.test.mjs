@@ -35,7 +35,9 @@ import {
 import {
   cases,
   childEnvironment,
+  instantiate,
   registration,
+  runtimeShape,
   verifyChild,
 } from './recipe-create-compiled-probe.mjs';
 
@@ -456,6 +458,7 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
     expect(existsSync(join(runDirectory(root), 'compiled.json'))).toBe(false);
   });
 
+  // Seven bounded child checks use independent append-only evidence fixtures.
   it('reports the changed immutable binding dimension before refusing server JavaScript corruption', () => {
     const root = fixture();
     const prepared = execute(script, ['prepare', root]);
@@ -498,7 +501,7 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
       'artifact_mismatch',
       'build-identity-change-must-refuse',
     );
-  });
+  }, 30_000);
 
   it('retains complete source/artifact absence across fixed runtime-data growth through the real lifecycle', () => {
     const root = fixture();
@@ -1119,6 +1122,283 @@ describe('named source counterfactuals through the installed adapter and real fi
 });
 
 describe('compiled probe boundary controls (not production bundle proof)', () => {
+  // Independently authored runtime model, not copied runtime/native factories.
+  const runtimeModel = `(() => {
+    "use strict";
+    var prototype, table = {};
+    function dispatch(id) {
+      const record = { exports: {} };
+      dispatch.m[id](record, record.exports, dispatch);
+      return record.exports;
+    }
+    dispatch.m = table;
+    prototype = Object.getPrototypeOf ? item => Object.getPrototypeOf(item) : item => item.__proto__;
+    dispatch.n = prototype;
+    dispatch.f = {};
+    dispatch.f.require = () => { throw new Error("unexpected-chunk-startup"); };
+    dispatch.t = function(id) { return this(id); };
+    dispatch.nc = void 0;
+    dispatch.b = require("url").pathToFileURL(__dirname + "/./chunks/");
+    dispatch.C = function(chunk) {
+      if (this !== dispatch) throw new Error("original-C-original-receiver");
+      for (const id of Object.keys(chunk.modules)) dispatch.m[id] = chunk.modules[id];
+    };
+    dispatch.X = () => { throw new Error("original-startup-must-not-run"); };
+    module.exports = dispatch;
+  })();`;
+  const modelFactory = `(module, exports, runtime) => {
+    if (typeof __dirname !== "undefined") throw new Error("entry-directory-exposure");
+    module.exports = { observe: (input, operation) => {
+      if (!runtime.b.href.endsWith("/server/chunks/")) throw new Error("runtime-url-base-shape");
+      return operation();
+    }};
+  }`;
+  function runtimeFixture(
+    text = runtimeModel,
+    factory = modelFactory,
+    registrationCall = 'r.C(t)',
+  ) {
+    const root = fixture();
+    const file = (name, code) => {
+      put(root, `.next/${name}`, code);
+      const bytes = Buffer.from(code);
+      return { path: join(root, '.next', name), relative: name, bytes, hash: digest(bytes) };
+    };
+    const runtime = file('server/webpack-runtime.js', text);
+    const entry = file(
+      'server/entry.js',
+      `"use strict";var t={};t.id=2;t.ids=[2];t.modules={9:${factory}};` +
+        `var r=require("./webpack-runtime.js");${registrationCall};` +
+        'var started=r.X(0,[],()=>{throw new Error("entry-startup-must-not-run")});module.exports=started;',
+    );
+    return {
+      root,
+      build: { files: [runtime, entry] },
+      binding: {
+        runtime,
+        guard: { file: entry, id: '9' },
+        observer: 'observe',
+        closure: ['9'],
+        wrappers: [registration(entry)],
+      },
+    };
+  }
+
+  it('loads the actual bootstrap shapes with original C receiver and denied entry startup (model only)', () => {
+    const model = runtimeFixture();
+    expect(runtimeShape(model.binding.runtime).urlBase).toBe(true);
+    const { observer, registrations } = instantiate(
+      model.build,
+      model.binding,
+      undefined,
+      model.root,
+    );
+    const expected = Object.freeze({ synthetic: true });
+    let calls = 0;
+    expect(
+      observer({}, () => {
+        calls++;
+        return expected;
+      }),
+    ).toBe(expected);
+    expect(calls).toBe(1);
+    expect(registrations).toBe(1);
+    expect(readFileSync(model.binding.runtime.path)).toEqual(model.binding.runtime.bytes);
+  });
+
+  it('preserves the original lexical runtime owner through nested setup without accepting shadows', () => {
+    const anchor = 'dispatch.b = require("url").pathToFileURL(__dirname + "/./chunks/");';
+    const nested = runtimeModel.replace(anchor, `(() => { ${anchor} })();`);
+    expect(nested).not.toBe(runtimeModel);
+    const model = runtimeFixture(nested);
+    const loaded = instantiate(model.build, model.binding, undefined, model.root);
+    expect(loaded.observer({}, () => 'synthetic-result')).toBe('synthetic-result');
+    const shadowed = nested.replace(anchor, `var dispatch = {}; ${anchor}`);
+    expect(() =>
+      runtimeShape({
+        path: 'synthetic-shadowed-runtime.js',
+        bytes: Buffer.from(shadowed),
+      }),
+    ).toThrow('unsupported');
+  });
+
+  it('statically denies native-value, deep, alias and repeated-base writes without executing them', () => {
+    for (const payload of [
+      'dispatch.b.constructor.prototype.toString = () => "changed";',
+      'dispatch.b.href = "changed";',
+      'dispatch.b = require("url").pathToFileURL(__dirname + "/./chunks/");',
+      'var alias = dispatch; alias.b.href = "changed";',
+      'var alias = dispatch; alias.constructor.prototype.toString = () => "changed";',
+      'var alias = dispatch.b; alias.href = "changed";',
+      'dispatch.constructor.prototype.toString = () => "changed";',
+      'dispatch.f.constructor.prototype.toString = () => "changed";',
+    ]) {
+      const source = runtimeModel.replace(
+        'module.exports = dispatch;',
+        `${payload} module.exports = dispatch;`,
+      );
+      expect(() =>
+        runtimeShape({ path: 'synthetic-forbidden-write.js', bytes: Buffer.from(source) }),
+      ).toThrow('unsupported');
+    }
+  });
+
+  it('rejects unknown runtime bootstrap work rather than widening the expression profile', () => {
+    for (const replacement of [
+      'notDeclared = {};',
+      'globalThis.changed = {};',
+      'process.changed = {};',
+      'var eager = this;',
+      'var eager = require("node:fs");',
+      'var eager = sideEffect();',
+      'var eager = { [sideEffect()]: 1 };',
+      'dispatch.nc = void sideEffect();',
+      'dispatch.b = require("url").pathToFileURL("/tmp");',
+      'dispatch.b = require("url").parse(__dirname + "/./chunks/");',
+      'var directory = __dirname;',
+      'dispatch.expose = () => __dirname;',
+      'dispatch.expose = () => require("url");',
+      'dispatch.expose = () => require("node:fs");',
+      'dispatch.expose = () => { const alias = require; return alias("url"); };',
+      'if (true) sideEffect();',
+    ]) {
+      const text = runtimeModel.replace('dispatch.nc = void 0;', replacement);
+      expect(() =>
+        runtimeShape({ path: 'synthetic-runtime.js', bytes: Buffer.from(text) }),
+      ).toThrow('unsupported');
+    }
+    expect(() =>
+      runtimeShape({ path: 'synthetic-runtime.js', bytes: Buffer.from('(() => {') }),
+    ).toThrow('unsupported');
+  });
+
+  it('does not expose runtime URL or directory capabilities to factories or arbitrary entry receivers', () => {
+    for (const request of ['url', 'node:url', 'node:http']) {
+      const model = runtimeFixture(
+        runtimeModel,
+        `(module) => { require(${JSON.stringify(request)}); module.exports={observe:()=>{}}; }`,
+      );
+      expect(() => instantiate(model.build, model.binding, undefined, model.root)).toThrow(
+        'unsupported',
+      );
+    }
+    const directory = runtimeFixture(
+      runtimeModel,
+      '(module) => { module.exports={observe:__dirname}; }',
+    );
+    expect(() =>
+      instantiate(directory.build, directory.binding, undefined, directory.root),
+    ).toThrow('__dirname');
+    const root = fixture();
+    expect(() => runtimeFixture(runtimeModel, modelFactory, 'r.C.call({},t)')).toThrow(
+      'unsupported',
+    );
+    const outside = runtimeFixture();
+    const foreign = { ...outside.binding.runtime, path: join(root, 'outside-runtime.js') };
+    expect(() =>
+      instantiate(
+        { files: [foreign] },
+        { ...outside.binding, runtime: foreign },
+        undefined,
+        outside.root,
+      ),
+    ).toThrow('unsupported');
+  });
+
+  it('rejects the old property-only assignment profile at the named actual-shape control in a real loader', () => {
+    const model = runtimeFixture();
+    const source = readFileSync(compiled, 'utf8');
+    const anchor = /ts\.isIdentifier\(target\)\s*&&\s*locals\.has\(target\.text\)/g;
+    expect([...source.matchAll(anchor)]).toHaveLength(1);
+    const mutant = source
+      .replace(anchor, 'false')
+      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    expect(mutant).not.toBe(source);
+    const mutantPath = join(model.root, 'old-runtime-profile.mjs');
+    put(model.root, 'old-runtime-profile.mjs', mutant);
+    const driver = join(model.root, 'runtime-profile-control.mjs');
+    put(
+      model.root,
+      'runtime-profile-control.mjs',
+      `
+      import assert from 'node:assert/strict';
+      import { readFileSync } from 'node:fs';
+      const { runtimeShape } = await import(process.argv[2]);
+      assert.doesNotThrow(() => runtimeShape({
+        path: process.argv[3], bytes: readFileSync(process.argv[3])
+      }), 'runtime-profile-accepts-actual-shape');
+      console.log('runtime-profile-accepts-actual-shape:passed');
+    `,
+    );
+    const positive = execute(driver, [pathToFileURL(compiled).href, model.binding.runtime.path]);
+    expect(positive.status, positive.stderr).toBe(0);
+    expect(positive.stdout).toContain('runtime-profile-accepts-actual-shape:passed');
+    const negative = execute(driver, [pathToFileURL(mutantPath).href, model.binding.runtime.path]);
+    expect(negative.status).toBe(1);
+    expect(negative.stderr).toContain('runtime-profile-accepts-actual-shape');
+    expect(negative.stderr).toContain('recipe-create-evidence:unsupported');
+    console.info(
+      JSON.stringify({
+        event: 'recipe_create_runtime_profile_control',
+        scope: 'independently_constructed_model',
+        assertion: 'runtime-profile-accepts-actual-shape',
+        intact: 'passed',
+        oldPropertyOnlyAssignment: 'named_assertion_rejected',
+        productionBundleCredit: false,
+      }),
+    );
+  }, 30_000);
+
+  it('kills the old local-chain write admission by a named static refusal, never by running a mutation', () => {
+    const payload = 'dispatch.b.constructor.prototype.toString = () => "changed";';
+    const model = runtimeFixture(
+      runtimeModel.replace('module.exports = dispatch;', `${payload} module.exports = dispatch;`),
+    );
+    const source = readFileSync(compiled, 'utf8');
+    const anchor = 'return runtimeWrite(target, locals, owner, kind);';
+    expect(source.split(anchor)).toHaveLength(2);
+    const legacy = `return ts.isPropertyAccessExpression(target) && ((node) => {
+      while (ts.isPropertyAccessExpression(node)) node = node.expression;
+      return ts.isIdentifier(node) && locals.has(node.text);
+    })(target.expression);`;
+    const mutant = source
+      .replace(anchor, legacy)
+      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    expect(mutant).not.toBe(source);
+    const mutantPath = join(model.root, 'old-local-chain-profile.mjs');
+    put(model.root, 'old-local-chain-profile.mjs', mutant);
+    const driver = join(model.root, 'native-write-admission-control.mjs');
+    put(
+      model.root,
+      'native-write-admission-control.mjs',
+      `
+      import assert from 'node:assert/strict';
+      import { readFileSync } from 'node:fs';
+      const { runtimeShape } = await import(process.argv[2]);
+      assert.throws(() => runtimeShape({
+        path: process.argv[3], bytes: readFileSync(process.argv[3])
+      }), /recipe-create-evidence:unsupported/, 'runtime-profile-denies-host-value-write');
+      console.log('runtime-profile-denies-host-value-write:passed');
+    `,
+    );
+    const positive = execute(driver, [pathToFileURL(compiled).href, model.binding.runtime.path]);
+    expect(positive.status, positive.stderr).toBe(0);
+    expect(positive.stdout).toContain('runtime-profile-denies-host-value-write:passed');
+    const negative = execute(driver, [pathToFileURL(mutantPath).href, model.binding.runtime.path]);
+    expect(negative.status).toBe(1);
+    expect(negative.stderr).toContain('runtime-profile-denies-host-value-write');
+    console.info(
+      JSON.stringify({
+        event: 'recipe_create_native_write_control',
+        scope: 'static_admission_model_only',
+        assertion: 'runtime-profile-denies-host-value-write',
+        intact: 'passed',
+        oldLocalChains: 'named_assertion_rejected',
+        forbiddenPayloadExecuted: false,
+      }),
+    );
+  }, 30_000);
+
   it('admits only original registration shapes, denying extra top-level work', () => {
     const body =
       '"use strict";var t={};t.id=2;t.ids=[2];t.modules={9:(m)=>{m.exports=require("node:fs")}};var r=require("../webpack-runtime.js");r.C(t);var e=r.X(0,[3],()=>r(r.s=1));module.exports=e;';
@@ -1132,6 +1412,7 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       body.replace('r.C(t);', 'r.X(0,[],()=>{});r.C(t);'),
       body.replace('r.C(t);', 'r.C(t);require("node:http");'),
       body.replace('t.id=2;', 't.id=sideEffect();'),
+      body.replace('t.id=2;', 't.runtime=()=>sideEffect();t.id=2;'),
     ])
       expect(() => registration(file(mutant))).toThrow('unsupported');
   });

@@ -5,7 +5,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { writeSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createContext, Script } from 'node:vm';
 import { createRequire } from 'node:module';
@@ -245,12 +245,114 @@ export function registration(file) {
 }
 
 /** Runtime setup may define functions, but may not perform top-level I/O/startup. */
-function runtimeShape(file) {
+export function runtimeShape(file) {
   const ast = parse(file);
-  const safe = (expression) => {
+  const urlCalls = new Set();
+  const directoryReferences = new Set();
+  const exports = new Map();
+  const reserved = new Set([
+    'Object',
+    'module',
+    'exports',
+    'require',
+    '__dirname',
+    'process',
+    'Buffer',
+  ]);
+  const intrinsic = (e, locals) =>
+    !locals.has('Object') && property(e, 'getPrototypeOf') && identifier(e.expression, 'Object');
+  const prototypeAlias = (e, locals) => {
+    if (!ts.isConditionalExpression(e) || !intrinsic(e.condition, locals)) return false;
+    const yes = e.whenTrue;
+    const no = e.whenFalse;
+    if (
+      !ts.isArrowFunction(yes) ||
+      !ts.isArrowFunction(no) ||
+      yes.parameters.length !== 1 ||
+      no.parameters.length !== 1 ||
+      !ts.isIdentifier(yes.parameters[0].name) ||
+      !ts.isIdentifier(no.parameters[0].name) ||
+      reserved.has(yes.parameters[0].name.text) ||
+      reserved.has(no.parameters[0].name.text)
+    )
+      return false;
+    return (
+      ts.isCallExpression(yes.body) &&
+      intrinsic(yes.body.expression, locals) &&
+      yes.body.arguments.length === 1 &&
+      identifier(yes.body.arguments[0], yes.parameters[0].name.text) &&
+      property(no.body, '__proto__') &&
+      identifier(no.body.expression, no.parameters[0].name.text)
+    );
+  };
+  const ownerReference = (node, scope, owner) =>
+    !!owner && ts.isIdentifier(node) && scope.get(node.text) === owner;
+  const urlBase = (e, target, scope, owner) => {
+    if (
+      !property(target, 'b') ||
+      !ownerReference(target.expression, scope, owner) ||
+      !ts.isCallExpression(e) ||
+      !property(e.expression, 'pathToFileURL') ||
+      !ts.isCallExpression(e.expression.expression) ||
+      !identifier(e.expression.expression.expression, 'require') ||
+      e.expression.expression.arguments.length !== 1 ||
+      !ts.isStringLiteral(e.expression.expression.arguments[0]) ||
+      e.expression.expression.arguments[0].text !== 'url' ||
+      e.arguments.length !== 1
+    )
+      return false;
+    const argument = e.arguments[0];
+    if (
+      !ts.isBinaryExpression(argument) ||
+      argument.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
+      !identifier(argument.left, '__dirname') ||
+      !ts.isStringLiteral(argument.right) ||
+      argument.right.text !== '/./chunks/'
+    )
+      return false;
+    urlCalls.add(e.expression.expression);
+    directoryReferences.add(argument.left);
+    return true;
+  };
+  const valueKind = (expression, scope) => {
+    const e = unparen(expression);
+    if (ts.isFunctionExpression(e) || ts.isArrowFunction(e) || prototypeAlias(e, scope))
+      return 'function';
+    if (ts.isObjectLiteralExpression(e)) return 'owned-object';
+    if (ts.isArrayLiteralExpression(e)) return 'owned-array';
+    if (ts.isIdentifier(e)) return scope.get(e.text)?.kind ?? 'primitive';
+    return 'primitive';
+  };
+  const runtimeWrite = (target, scope, owner, kind) => {
+    // Bootstrap slots are write-once VM-owned values; the native URL is not a write root.
+    if (!ts.isPropertyAccessExpression(target) || !owner) return false;
+    let slot;
+    if (ownerReference(target.expression, scope, owner)) {
+      slot = target.name.text;
+      const expected = new Map([
+        ...['m', 'amdO', 'f'].map((name) => [name, 'owned-object']),
+        ...['n', 't', 'd', 'e', 'u', 'o', 'r', 'nmd', 'X', 'C'].map((name) => [name, 'function']),
+        ['p', 'primitive'],
+        ['nc', 'primitive'],
+      ]);
+      if (expected.get(slot) !== kind) return false;
+    } else if (
+      target.name.text === 'require' &&
+      property(target.expression, 'f') &&
+      ownerReference(target.expression.expression, scope, owner) &&
+      owner.slots.get('f') === 'owned-object' &&
+      kind === 'function'
+    ) {
+      slot = 'f.require';
+    } else return false;
+    if (owner.slots.has(slot)) return false;
+    owner.slots.set(slot, kind);
+    return true;
+  };
+  const safe = (expression, locals, owner) => {
     const e = unparen(expression);
     if (
-      ts.isIdentifier(e) ||
+      (ts.isIdentifier(e) && (locals.has(e.text) || e.text === 'undefined')) ||
       ts.isLiteralExpression(e) ||
       e.kind === ts.SyntaxKind.TrueKeyword ||
       e.kind === ts.SyntaxKind.FalseKeyword ||
@@ -260,37 +362,131 @@ function runtimeShape(file) {
     )
       return true;
     if (ts.isObjectLiteralExpression(e))
-      return e.properties.every((p) => ts.isPropertyAssignment(p) && safe(p.initializer));
-    if (ts.isArrayLiteralExpression(e)) return e.elements.every(safe);
-    if (assignment(e))
-      return ts.isPropertyAccessExpression(e.left) && safe(e.left.expression) && safe(e.right);
+      return e.properties.every(
+        (p) =>
+          ts.isPropertyAssignment(p) &&
+          (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) || numeric(p.name)) &&
+          safe(p.initializer, locals, owner),
+      );
+    if (ts.isArrayLiteralExpression(e))
+      return e.elements.every((item) => safe(item, locals, owner));
+    if (assignment(e)) {
+      const target = e.left;
+      const local =
+        ts.isIdentifier(target) && locals.has(target.text) && locals.get(target.text) !== owner;
+      const exported = property(target, 'exports') && identifier(target.expression, 'module');
+      if (property(target, 'b') && ownerReference(target.expression, locals, owner)) {
+        if (owner.slots.has('b') || !urlBase(e.right, target, locals, owner)) return false;
+        owner.slots.set('b', 'native-url');
+        return true;
+      }
+      if (!safe(e.right, locals, owner)) return false;
+      const kind = valueKind(e.right, locals);
+      if (local) {
+        locals.get(target.text).kind = kind;
+        return true;
+      }
+      if (exported) return ownerReference(e.right, locals, owner);
+      return runtimeWrite(target, locals, owner, kind);
+    }
+    if (intrinsic(e, locals) || prototypeAlias(e, locals)) return true;
+    if (ts.isVoidExpression(e)) return numeric(e.expression) && e.expression.text === '0';
     if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken)
-      return safe(e.operand);
+      return safe(e.operand, locals, owner);
     if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.CommaToken)
-      return safe(e.left) && safe(e.right);
+      return safe(e.left, locals, owner) && safe(e.right, locals, owner);
     if (ts.isCallExpression(e) && e.arguments.length === 0) {
       const fn = unparen(e.expression);
       return (
         (ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) &&
         fn.parameters.length === 0 &&
         ts.isBlock(fn.body) &&
-        body(fn.body.statements)
+        body(fn.body.statements, locals, owner)
       );
     }
     return false;
   };
-  const body = (list) =>
-    [...list].every((n) => {
+  const body = (list, parent = new Map(), inheritedOwner) => {
+    const locals = new Map(parent);
+    const declared = new Set();
+    for (const n of list) {
+      const names = ts.isFunctionDeclaration(n)
+        ? [n.name]
+        : ts.isVariableStatement(n)
+          ? [...n.declarationList.declarations].map((d) => d.name)
+          : [];
+      for (const name of names) {
+        if (!name || !ts.isIdentifier(name) || reserved.has(name.text) || declared.has(name.text))
+          return false;
+        declared.add(name.text);
+        locals.set(name.text, {
+          name: name.text,
+          declaration: name,
+          kind: ts.isFunctionDeclaration(n) ? 'function' : 'uninitialized',
+          slots: new Map(),
+        });
+      }
+    }
+    const exported = [...list]
+      .filter(ts.isExpressionStatement)
+      .flatMap((n) => comma(n.expression))
+      .filter(
+        (e) =>
+          assignment(e) && property(e.left, 'exports') && identifier(e.left.expression, 'module'),
+      );
+    if (exported.length > 1 || exported.some((e) => !ts.isIdentifier(e.right))) return false;
+    const owner = exported.length ? locals.get(exported[0].right.text) : inheritedOwner;
+    if (exported.length && (!owner || (inheritedOwner && owner !== inheritedOwner))) return false;
+    for (const node of exported) exports.set(node, owner);
+    return [...list].every((n) => {
       if (ts.isFunctionDeclaration(n)) return true;
       if (ts.isVariableStatement(n))
-        return [...n.declarationList.declarations].every(
-          (d) => ts.isIdentifier(d.name) && (!d.initializer || safe(d.initializer)),
-        );
-      if (ts.isExpressionStatement(n)) return safe(n.expression);
+        return [...n.declarationList.declarations].every((d) => {
+          if (!ts.isIdentifier(d.name)) return false;
+          if (!d.initializer) return true;
+          if (!safe(d.initializer, locals, owner)) return false;
+          locals.get(d.name.text).kind = valueKind(d.initializer, locals);
+          return true;
+        });
+      if (ts.isExpressionStatement(n)) return safe(n.expression, locals, owner);
       return false;
     });
-  if (!body(ast.statements)) unsupported();
-  return ast;
+  };
+  if (!body(ast.statements) || exports.size !== 1 || urlCalls.size > 1) unsupported();
+  const runtime = [...exports.values()][0];
+  for (const n of visit(ast, ts.isIdentifier)) {
+    if (
+      n.text === runtime.name &&
+      n !== runtime.declaration &&
+      (ts.isVariableDeclaration(n.parent) ||
+        ts.isParameter(n.parent) ||
+        ts.isFunctionDeclaration(n.parent) ||
+        ts.isFunctionExpression(n.parent)) &&
+      n.parent.name === n
+    )
+      unsupported();
+    if (identifier(n, '__dirname') && !directoryReferences.has(n)) unsupported();
+    if (!identifier(n, 'require')) continue;
+    if (ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) continue;
+    const call = n.parent;
+    if (!ts.isCallExpression(call) || call.expression !== n) unsupported();
+    if (urlCalls.has(call)) continue;
+    const argument = call.arguments[0];
+    if (
+      call.arguments.length !== 1 ||
+      !ts.isBinaryExpression(argument) ||
+      argument.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
+      !ts.isStringLiteral(argument.left) ||
+      argument.left.text !== './chunks/' ||
+      !ts.isCallExpression(argument.right) ||
+      !property(argument.right.expression, 'u') ||
+      !identifier(argument.right.expression.expression, runtime.name) ||
+      argument.right.arguments.length !== 1 ||
+      (!ts.isIdentifier(argument.right.arguments[0]) && !numeric(argument.right.arguments[0]))
+    )
+      unsupported();
+  }
+  return { ast, urlBase: urlCalls.size === 1 };
 }
 
 function functions(factory) {
@@ -507,8 +703,21 @@ export function foldedBytes(binding) {
   return result;
 }
 
-function instantiate(build, binding, mutant) {
+export function instantiate(build, binding, mutant, root = repository) {
   const files = new Map(build.files.map((file) => [file.path, file]));
+  const runtimePath = resolve(binding.runtime.path);
+  const inside = relative(join(root, '.next'), runtimePath);
+  if (
+    !inside ||
+    isAbsolute(inside) ||
+    inside === '..' ||
+    inside.startsWith(`..${sep}`) ||
+    files.get(runtimePath) !== binding.runtime ||
+    !readBounded(root, runtimePath, limits.member).equals(binding.runtime.bytes)
+  )
+    unsupported();
+  const profile = runtimeShape(binding.runtime);
+  const url = Object.freeze({ pathToFileURL: nativeRequire('node:url').pathToFileURL });
   const cache = new Map();
   let runtime;
   let registrations = 0;
@@ -525,22 +734,29 @@ function instantiate(build, binding, mutant) {
     if (cache.has(file.path)) return cache.get(file.path).exports;
     const loadedModule = { exports: {} };
     cache.set(file.path, loadedModule);
+    const originalRuntime = file.path === runtimePath;
     const require = (request) => {
+      if (request === 'url' || request === 'node:url') {
+        if (!originalRuntime || !profile.urlBase || request !== 'url') unsupported();
+        return url;
+      }
+      if (originalRuntime && natives.has(request)) unsupported();
       if (natives.has(request)) return nativeRequire(request);
       const path = resolve(dirname(file.path), request);
       if (entry && path === binding.runtime.path) {
-        if (visit(parse(binding.runtime), (n) => n.kind === ts.SyntaxKind.ThisKeyword).length)
-          unsupported();
-        return Object.freeze({
-          C: (table) => {
+        const capability = {
+          C(table) {
+            if (this !== capability) unsupported();
             registrations++;
-            return runtime.C(table);
+            return Reflect.apply(runtime.C, runtime, [table]);
           },
-          X: () => {
+          X() {
+            if (this !== capability) unsupported();
             boundaries++;
             throw denied;
           },
-        });
+        };
+        return Object.freeze(capability);
       }
       const dependency = files.get(path);
       if (!dependency || entry) unsupported();
@@ -548,13 +764,16 @@ function instantiate(build, binding, mutant) {
       return evaluate(dependency);
     };
     const source = mutant && file.path === binding.guard.file.path ? mutant : file.bytes;
-    const script = new Script(
-      `(function(module,exports,require){\n${source.toString('utf8')}\n})`,
-      { filename: file.path },
-    );
+    const parameters = originalRuntime
+      ? 'module,exports,require,__dirname'
+      : 'module,exports,require';
+    const script = new Script(`(function(${parameters}){\n${source.toString('utf8')}\n})`, {
+      filename: file.path,
+    });
     const fn = script.runInContext(context, { timeout: 5000 });
     // The function is original whole-bundle text, not an extracted factory/guard.
-    fn(loadedModule, loadedModule.exports, require);
+    if (originalRuntime) fn(loadedModule, loadedModule.exports, require, dirname(runtimePath));
+    else fn(loadedModule, loadedModule.exports, require);
     return loadedModule.exports;
   }
   runtime = evaluate(binding.runtime);
@@ -631,9 +850,9 @@ async function child(name, root) {
   const binding = resolveBinding(build);
   const mutant = readBounded(root, join(runDirectory(root), 'fold-mutant.js'), limits.member);
   if (!mutant.equals(foldedBytes(binding))) fail('compiled_integrity');
-  const intact = instantiate(build, binding);
+  const intact = instantiate(build, binding, undefined, root);
   await operationProof(intact.observer, binding.async);
-  const folded = instantiate(build, binding, mutant);
+  const folded = instantiate(build, binding, mutant, root);
   await operationProof(folded.observer, binding.async);
   const result = line({
     v: 1,
