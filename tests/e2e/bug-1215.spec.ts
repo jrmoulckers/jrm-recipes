@@ -49,18 +49,13 @@ const test = base.extend<{ carbonara: Fixture }>({
     if (!databaseUrl || !loopback.includes(new URL(databaseUrl).hostname)) {
       throw new Error('#1215 requires a loopback E2E DATABASE_URL.');
     }
-    if (
-      process.env.E2E_DISPOSABLE_DATABASE !== '1' ||
-      process.env.E2E_IDENTITY_SELECTOR !== '1'
-    ) {
+    if (process.env.E2E_DISPOSABLE_DATABASE !== '1' || process.env.E2E_IDENTITY_SELECTOR !== '1') {
       throw new Error('#1215 requires disposable database and explicit guest-selector guards.');
     }
     const health = await page.request.get('/api/health');
     expect(health.ok(), '#1215 fixture venue must be healthy before any fixture write').toBe(true);
     expect(await health.json()).toMatchObject({ status: 'ok', db: 'ok' });
-    await context.addCookies([
-      { name: DEV_IDENTITY_COOKIE, value: GUEST_IDENTITY, url: baseURL },
-    ]);
+    await context.addCookies([{ name: DEV_IDENTITY_COOKIE, value: GUEST_IDENTITY, url: baseURL }]);
 
     const sql = postgres(databaseUrl, {
       max: 1,
@@ -127,8 +122,7 @@ const test = base.extend<{ carbonara: Fixture }>({
 
 test.describe.configure({ retries: 0 });
 
-const detailAmounts = (page: Page) =>
-  page.locator('button[id^="ingredient-"] span.font-semibold');
+const detailAmounts = (page: Page) => page.locator('button[id^="ingredient-"] span.font-semibold');
 const printable = (page: Page) => page.locator('.heirloom-print-document');
 const printRows = (page: Page) => printable(page).locator('.heirloom-print-ingredient');
 const servingCount = (page: Page, locale: Locale) =>
@@ -175,9 +169,10 @@ async function selectSix(page: Page, locale: Locale, system: System = 'metric') 
   await more.click();
   await expect(servingCount(page, locale)).toHaveText(locale === 'ar' ? '٦' : '6');
   if (system === 'metric') {
-    await expect(detailAmounts(page), '#1215 original-shape selected detail precondition').toHaveText(
-      localizedAmounts(locale),
-    );
+    await expect(
+      detailAmounts(page),
+      '#1215 original-shape selected detail precondition',
+    ).toHaveText(localizedAmounts(locale));
   }
 }
 
@@ -196,10 +191,10 @@ async function openPrint(page: Page, fixture: Fixture, locale: Locale) {
 }
 
 async function assertPrint(page: Page, amounts: readonly string[], servings: number) {
-  await expect(printRows(page), '#1215 selected quantities must reach the printable consumer').toHaveText(
-    lines(amounts),
-    { useInnerText: true },
-  );
+  await expect(
+    printRows(page),
+    '#1215 selected quantities must reach the printable consumer',
+  ).toHaveText(lines(amounts), { useInnerText: true });
   await expect(printable(page)).toContainText(`${servings} servings`);
 }
 
@@ -237,7 +232,10 @@ for (const { locale, width } of handoffs) {
           await expect(printable(page)).toContainText(total);
           await expect(printable(page)).toContainText(locales[locale].recipeDetail.difficulty.easy);
           await expect(printable(page).locator('footer')).toContainText(`/recipes/${fixture.slug}`);
-          await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
+          await expect(page.locator('html')).toHaveAttribute(
+            'dir',
+            locale === 'ar' ? 'rtl' : 'ltr',
+          );
         }
       }
     }
@@ -256,7 +254,8 @@ for (const system of ['original', 'us', 'grams'] as const) {
     expect(amounts).toHaveLength(6);
     expect(amounts[2]).toBe('6');
     expect(amounts[3]).toBe('3');
-    if (system === 'original') expect(amounts).toEqual(['600 g', '225 g', '6', '3', '150 g', '1½ tsp']);
+    if (system === 'original')
+      expect(amounts).toEqual(['600 g', '225 g', '6', '3', '150 g', '1½ tsp']);
     if (system === 'us') expect(amounts[0]).toMatch(/oz|lb/);
     if (system === 'grams') expect(amounts[5]).toMatch(/ g$/);
     await openPrint(page, fixture, 'en');
@@ -282,8 +281,9 @@ test('synthetic Carbonara reload, actual Back and reentry do not double-scale (#
   await page.getByRole('link', { name: en.print.actions.back, exact: true }).click();
   await expect(page).toHaveURL(fixture.path);
   await expect(servingCount(page, 'en')).toHaveText('6');
-  await expect(page.getByRole('button', { name: en.ingredientsPanel.system.metric, exact: true }))
-    .toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    page.getByRole('button', { name: en.ingredientsPanel.system.metric, exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
   await expect(detailAmounts(page)).toHaveText(metricAmounts);
   const detailResponse = await page.reload();
   expect(detailResponse?.ok(), '#1215 selected detail reload must render').toBe(true);
@@ -305,10 +305,13 @@ for (const raw of [null, '{"servings":0,"system":"invalid"}'] as const) {
     carbonara: fixture,
   }) => {
     await page.goto('/');
-    await page.evaluate(({ key, raw }) => {
-      if (raw === null) sessionStorage.removeItem(key);
-      else sessionStorage.setItem(key, raw);
-    }, { key: fixture.key, raw });
+    await page.evaluate(
+      ({ key, raw }) => {
+        if (raw === null) sessionStorage.removeItem(key);
+        else sessionStorage.setItem(key, raw);
+      },
+      { key: fixture.key, raw },
+    );
     const response = await page.goto(`${fixture.path}/print`);
     expect(response?.ok(), '#1215 direct owned print must render').toBe(true);
     await expect(printable(page)).toHaveAttribute('aria-busy', 'false');
@@ -330,7 +333,7 @@ test('synthetic Carbonara ignores another recipe selection (#1215)', async ({
   await expect(printable(page)).toHaveAttribute('aria-busy', 'false');
   await assertPrint(page, authoredAmounts, 4);
   expect(await page.evaluate((key) => sessionStorage.getItem(key), fixture.key)).toBeNull();
-  expect(
-    await page.evaluate((key) => sessionStorage.getItem(`${key}-other`), fixture.key),
-  ).toBe('{"servings":6,"system":"metric"}');
+  expect(await page.evaluate((key) => sessionStorage.getItem(`${key}-other`), fixture.key)).toBe(
+    '{"servings":6,"system":"metric"}',
+  );
 });

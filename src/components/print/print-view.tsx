@@ -562,11 +562,7 @@ function CompactPage({
             <h2 className="font-display text-xl font-bold print:text-base print:text-black">
               {t('body.ingredients')}
             </h2>
-            <IngredientsList
-              ingredients={recipe.ingredients}
-              dense
-              amountOptions={amountOptions}
-            />
+            <IngredientsList ingredients={recipe.ingredients} dense amountOptions={amountOptions} />
           </section>
 
           {recipe.notes && (
@@ -688,13 +684,10 @@ export function PrintView({ recipe }: { recipe: PrintRecipe }) {
   } | null>(null);
   const selectionReady = storedSelection?.recipeId === recipe.id;
   const selection = selectionReady ? storedSelection.selection : undefined;
-  const presentation = React.useMemo(
-    () => {
-      selectedPrintRecipe(recipe, selection ?? {}, prefs, customs);
-      return recipe;
-    },
-    [recipe, selection, prefs, customs],
-  );
+  const presentation = React.useMemo(() => {
+    selectedPrintRecipe(recipe, selection ?? {}, prefs, customs);
+    return recipe;
+  }, [recipe, selection, prefs, customs]);
   const amountOptions =
     selection?.servings != null || selection?.system != null
       ? { unitPrecision: true, locale }

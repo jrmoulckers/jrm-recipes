@@ -169,7 +169,17 @@ export const ROUTE_NAMESPACES: Readonly<Record<string, readonly string[]>> = {
     'recipePreview',
   ],
   '/recipes/:/:/keepsake': ['keepsake', 'print', 'recipeDetail'],
-  '/recipes/:/:/print': ['print', 'recipeDetail'],
+  '/recipes/:/:/print': [
+    'classificationNames',
+    'dietary',
+    'engagement',
+    'ingredientSubstitutions',
+    'ingredientsPanel',
+    'nutritionPanel',
+    'print',
+    'recipeDetail',
+    'recipeEditor',
+  ],
   '/recipes/cook-with': ['classificationNames', 'collections', 'dietary', 'recipe', 'recipeDetail'],
   '/recipes/new': [
     'billing',
