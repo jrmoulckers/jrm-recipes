@@ -533,6 +533,13 @@ jobs:
       - name: Prepare bounded sitemap evidence
         run: node scripts/sitemap-evidence.mjs prepare
 
+      - name: Determine recipe-create diagnostic applicability
+        id: recipe-create
+        run: node scripts/recipe-create-evidence.mjs prepare
+
+      - name: Prove same-run compiled recipe-create guard
+        run: node scripts/recipe-create-compiled-probe.mjs
+
       - name: Verify sitemap evidence controls on the installed runtime
         run: node scripts/sitemap-evidence.mjs controls
 
@@ -542,6 +549,7 @@ jobs:
           SITEMAP_EVIDENCE: '1'
           SITEMAP_EVIDENCE_SCOPE: suite
           NODE_OPTIONS: --import=./scripts/sitemap-evidence-preload.mjs
+          RECIPE_CREATE_CI_DIAGNOSTICS: ${{ steps.recipe-create.outputs.enabled == 'true' && '1' || '' }}
 
       # A skipped test is invisible in the summary line: it does not fail and it
       # does not inflate a passing count. Name every skip and fail when they
@@ -562,6 +570,10 @@ jobs:
       - name: Retain bounded sitemap evidence
         if: always()
         run: node scripts/sitemap-evidence.mjs retain
+
+      - name: Retain bounded recipe-create evidence
+        if: always()
+        run: node --conditions=react-server --import=tsx scripts/recipe-create-evidence.mjs retain
 
       - name: Upload Playwright report
         if: always()

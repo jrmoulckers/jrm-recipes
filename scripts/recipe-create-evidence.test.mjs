@@ -1,0 +1,452 @@
+// @vitest-environment node
+import { spawnSync } from 'node:child_process';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+import RecipeCreateReporter from './recipe-create-reporter.mjs';
+import {
+  applicability,
+  conformanceSamples,
+  decode,
+  digest,
+  limits,
+  line,
+  metadataWrite,
+  receipt,
+  runDirectory,
+  selected,
+  sourceState,
+} from './recipe-create-evidence.mjs';
+import {
+  cases,
+  childEnvironment,
+  registration,
+  verifyChild,
+} from './recipe-create-compiled-probe.mjs';
+
+const script = resolve('scripts/recipe-create-evidence.mjs');
+const compiled = resolve('scripts/recipe-create-compiled-probe.mjs');
+const roots = [];
+const reporters = [];
+const T = 1234567890123;
+const U = 1234567890124;
+const V = 1234567890125;
+const project = { name: 'chromium', repeatEach: 1 };
+const require = createRequire(import.meta.url);
+const playwrightRequire = createRequire(require.resolve('@playwright/test/package.json'));
+const { Multiplexer } = require(join(dirname(playwrightRequire.resolve('playwright/package.json')), 'lib/reporters/multiplexer.js'));
+const put = (root, path, value) => {
+  const target = join(root, path);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, value);
+};
+function fixture(present = false) {
+  const base = resolve('ci-artifact', 'recipe-create-controls');
+  mkdirSync(base, { recursive: true });
+  const root = mkdtempSync(join(base, 'case-'));
+  roots.push(root);
+  put(root, 'src/server/recipes/actions.ts', present ?
+    "import { observeCreateRecipe, recordCreatePhase } from './create-ci-diagnostics'; observeCreateRecipe({}, () => Promise.resolve({ok:true})); recordCreatePhase('handler_entered');" :
+    'export async function createRecipeAction(input) { return runCreateRecipe(input); }');
+  put(root, 'src/server/recipes/mutations.ts', present ?
+    "import { recordCreatePhase } from './create-ci-diagnostics'; recordCreatePhase('write_entered');" : 'export {};');
+  put(root, 'tests/e2e/bug-1180.spec.ts', present ?
+    `test(${JSON.stringify(selected.title)}, () => {});\nexport function retainCreateFixtureKey() { return ${JSON.stringify(selected.attachment)}; }\n` : 'export {};');
+  // A deliberately tiny dispatch double, not copied backend code or compiled proof.
+  // Its validator borrows the transport decoder ONLY to reach finalizer wiring.
+  if (present) {
+    put(root, 'src/server/recipes/create-ci-diagnostics.ts', `
+import { decode } from ${JSON.stringify(pathToFileURL(script).href)};
+export function readCreateCiRecord(value) { return decode(value); }
+export function assessCreateCiEvidence(records, nonce) {
+  return {state:'fixture_candidate',coverage:'prefix_only',
+    records:records.filter(r=>r.event==='recipe_create_ci_phase'&&r.fixture_nonce===nonce)};
+}
+export function observeCreateRecipe() {}
+export function recordCreatePhase() {}
+const marker = 'recipe_create_ci_capture';
+`);
+  }
+  put(root, '.next/server/chunks/1.js', present ?
+    "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{const marker='recipe_create_ci_phase';}};" :
+    "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{}};");
+  return root;
+}
+function execute(path, args) {
+  const result = spawnSync(process.execPath, ['--conditions=react-server', '--import=tsx', path, ...args], {
+    cwd: process.cwd(), env: { CI: 'true', NEXT_PUBLIC_DEV_AUTH_BYPASS: '1',
+      NEXT_PUBLIC_APP_URL: 'http://localhost:3000' },
+    timeout: 10_000, maxBuffer: 64 * 1024, encoding: 'utf8', windowsHide: true,
+  });
+  if (result.error) throw result.error;
+  expect(result.signal, result.stderr).toBeNull();
+  return result;
+}
+function expectRefusal(result, code) {
+  expect(result.status, result.stderr).toBe(1);
+  expect(result.stderr).toContain(`recipe-create-evidence:${code}`);
+}
+const enabled = { v: 2, coverage: 'prefix_only', pid: 7, origin_ms: 10, seq: 1, mono_us: 0,
+  event: 'recipe_create_ci_capture', state: 'enabled', reason: 'none' };
+const phase = (n = T, seq = 2, extra = {}) => ({ v: 2, coverage: 'prefix_only', pid: 7,
+  origin_ms: 10, seq, mono_us: seq, event: 'recipe_create_ci_phase', invocation: 1,
+  phase: 'action_entered', outcome: 'reached', attribution: 'fixture_candidate',
+  fixture: 1180, fixture_nonce: n, ...extra });
+const receiptValue = (n = T) => ({ schema: 1, fixture: 1180, fixture_nonce: n, worker: 2, retry: 0, save: 1 });
+function attachment(value = receiptValue()) {
+  return { name: selected.attachment, contentType: 'application/json', body: Buffer.from(JSON.stringify(value)) };
+}
+const testCase = (root) => ({ id: 'selected-case-1', title: selected.title, repeatEachIndex: 0,
+  location: { file: join(root, 'tests/e2e/bug-1180.spec.ts'), line: 1, column: 1 },
+  parent: { project: () => project } });
+function report(root, results) {
+  return { config: { projects: [project], rootDir: join(root, 'tests', 'e2e') }, errors: [], suites: [{ specs: [{
+    id: 'selected-case-1', title: selected.title, file: selected.file, line: 1, column: 1,
+    tests: [{ projectName: 'chromium', results }],
+  }] }] };
+}
+function configured(root) {
+  const reporter = new RecipeCreateReporter({ root });
+  reporters.push(reporter);
+  reporter.onConfigure({ projects: [project] });
+  reporter.onBegin();
+  return reporter;
+}
+function ready(n = T, records = [enabled, phase(n)]) {
+  const root = fixture(true);
+  const state = applicability(root);
+  metadataWrite(root, 'applicability.json', state);
+  // Synthetic availability controls earn no authentic compiled/runtime credit.
+  metadataWrite(root, 'compiled.json', { state: 'proved', artifact: state.artifact, cases });
+  const reporter = configured(root);
+  for (const record of records) reporter.onStdErr(`[WebServer] ${line(record).toString('utf8')}`);
+  const a = attachment(receiptValue(n));
+  reporter.onTestEnd(testCase(root), { workerIndex: 2, retry: 0, attachments: [a] });
+  reporter.onEnd();
+  put(root, 'playwright-report/results.json', line(report(root, [{ workerIndex: 2, retry: 0,
+    attachments: [{ ...a, body: a.body.toString('base64') }] }])));
+  put(root, 'ci-artifact/playwright-discovery.json', line(report(root, [])));
+  return { root, reporter };
+}
+function removeTree(path) {
+  // Only test-created roots are passed; enumerate each concrete child for cleanup.
+  for (const entry of readdirSync(path, { withFileTypes: true })) {
+    const child = join(path, entry.name);
+    if (entry.isDirectory()) removeTree(child);
+    else unlinkSync(child);
+  }
+  rmdirSync(path);
+}
+afterEach(() => {
+  for (const reporter of reporters.splice(0)) {
+    for (const fd of Object.values(reporter.capture?.fds ?? {})) closeSync(fd);
+  }
+  for (const root of roots.splice(0)) removeTree(root);
+});
+
+describe('recipe-create availability CLI (bootstrap, not backend activation)', () => {
+  it('dispatches complete absence explicitly, without compiled or receipt credit', () => {
+    const root = fixture();
+    const prepare = execute(script, ['prepare', root]);
+    expect(prepare.status, prepare.stderr).toBe(0);
+    expect(prepare.stdout).toContain('feature_absent compiled_not_applicable receipt_not_applicable');
+    const proof = execute(compiled, [root]);
+    expect(proof.status, proof.stderr).toBe(0);
+    expect(proof.stdout).toContain('compiled_not_applicable');
+    const retained = execute(script, ['retain', root]);
+    expect(retained.status, retained.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8')))
+      .toEqual({ state: 'feature_absent', compiled: 'compiled_not_applicable', receipt: 'receipt_not_applicable' });
+  });
+
+  it('reaches source-present dispatch and refuses an absent compiled binding', () => {
+    const root = fixture(true);
+    const prepare = execute(script, ['prepare', root]);
+    expect(prepare.status, prepare.stderr).toBe(0);
+    expect(prepare.stdout).toContain('feature_present compiled_required receipt_required');
+    const proof = execute(compiled, [root]);
+    expectRefusal(proof, 'unsupported');
+    expect(existsSync(join(runDirectory(root), 'compiled.json'))).toBe(false);
+  });
+
+  it.each(['partial', 'renamed', 'compiled-only'])('refuses the %s corrupted-positive input through prepare', (mode) => {
+    const root = fixture(mode !== 'compiled-only');
+    if (mode === 'partial') unlinkSync(join(root, 'src/server/recipes/create-ci-diagnostics.ts'));
+    if (mode === 'renamed') put(root, 'src/server/recipes/actions.ts', "import { observeCreateRecipe as other, recordCreatePhase } from './create-ci-diagnostics'; other(); recordCreatePhase();");
+    if (mode === 'compiled-only') put(root, '.next/server/chunks/1.js', "'recipe_create_ci_phase';");
+    expectRefusal(execute(script, ['prepare', root]), mode === 'compiled-only' ? 'artifact_mismatch' : 'source_mismatch');
+  });
+});
+
+describe('recipe-create closed transport', () => {
+  it('accepts known envelopes and rejects schema drift, accessors and hidden extra keys', () => {
+    expect(decode(enabled)).toEqual(enabled);
+    expect(decode(phase())).toEqual(phase());
+    for (const value of [
+      { ...enabled, v: 3 }, { ...enabled, private: 'CANARY' },
+      { ...phase(), phase: 'other' }, { ...phase(), outcome: 'ok' },
+      { ...phase(), seq: 4097 }, { ...phase(), fixture_nonce: 1 },
+      { ...enabled, state: 'capped', reason: 'none' },
+      { ...enabled, pid: 0 },
+      Object.defineProperty({ ...enabled }, 'private', { value: 'CANARY' }),
+      Object.defineProperty({}, 'v', { get() { throw new Error('must not execute'); } }),
+    ]) expect(decode(value)).toBeUndefined();
+    const samples = conformanceSamples();
+    expect(samples.some((v) => decode(v))).toBe(true);
+    expect(samples.some((v) => !decode(v))).toBe(true);
+  });
+
+  it('preserves companion chunks/order through the actual installed Multiplexer', async () => {
+    const root = fixture(true);
+    const reporter = new RecipeCreateReporter({ root });
+    reporters.push(reporter);
+    const record = line(phase()).toString('utf8');
+    const chunks = [
+      Buffer.from(`[WebServer] ${line(enabled)}`),
+      Buffer.from(`\u001b[2m[WebServer] \u001b[22m${record.slice(0, 40)}`),
+      Buffer.from(`[WebServer] ${record.slice(40)}`),
+      Buffer.from('[WebServer] ordinary PRIVATE_CANARY\n[WebServer] {"message":"PRIVATE_CANARY"}\n'),
+    ];
+    const before = [];
+    const after = [];
+    const expected = chunks.map((chunk) => Buffer.from(chunk));
+    const multiplexer = new Multiplexer([
+      { onStdErr: (chunk) => before.push(Buffer.from(chunk)), printsToStdio: () => false },
+      reporter,
+      { onStdErr: (chunk) => after.push(Buffer.from(chunk)), printsToStdio: () => true },
+    ]);
+    multiplexer.onConfigure({ projects: [project] });
+    multiplexer.onBegin({});
+    for (const chunk of chunks) multiplexer.onStdErr(chunk);
+    await multiplexer.onEnd({ status: 'passed' });
+    expect(before).toEqual(expected);
+    expect(after).toEqual(expected);
+    expect(chunks).toEqual(expected);
+    const events = readFileSync(join(runDirectory(root), 'events.ndjson'), 'utf8');
+    expect(events).toBe(Buffer.concat([line(enabled), line(phase())]).toString('utf8'));
+    expect(events).not.toContain('PRIVATE_CANARY');
+    expect(reporter.printsToStdio()).toBe(false);
+    expect(reporter.capture.faults.size).toBe(0);
+    expect(reporter.capture.bytes).toBe(Buffer.concat(chunks.slice(0, 3)).length);
+    expect(multiplexer.printsToStdio()).toBe(true);
+  });
+
+  it.each(['schema', 'framing', 'partial', 'late', 'truncated', 'sink'])('keeps %s sticky beside valid selected evidence', (mode) => {
+    const { root, reporter } = ready();
+    if (mode === 'schema') reporter.onStdErr('[WebServer] {"event":"recipe_create_ci_phase","v":99,"canary":"PRIVATE_CANARY"}\n');
+    if (mode === 'framing') reporter.onStdErr(`OTHER ${line(phase())}`);
+    if (mode === 'partial') {
+      reporter.capture.ended = false;
+      reporter.onStdErr('[WebServer] {"event":"recipe_create_ci_phase"');
+      reporter.onEnd();
+    }
+    if (mode === 'late') reporter.onStdErr(`[WebServer] ${line(phase())}`);
+    if (mode === 'truncated') reporter.onStdErr('[WebServer] {"event":"recipe_create_ci_phase","canary":"' + 'x'.repeat(limits.candidate) + '"}\n');
+    if (mode === 'sink') {
+      closeSync(reporter.capture.fds['events.ndjson']);
+      delete reporter.capture.fds['events.ndjson'];
+      reporter.onStdErr(`[WebServer] ${line(phase())}`);
+    }
+    expectRefusal(execute(script, ['retain', root]), 'capture_failed');
+    const persisted = ['events.ndjson', 'control.ndjson', 'ledger.ndjson']
+      .map((name) => readFileSync(join(runDirectory(root), name), 'utf8')).join('');
+    expect(persisted).not.toContain('PRIVATE_CANARY');
+  });
+
+  it('rejects duplicate JSON keys and counts the receipt in physical UTF8 bytes', () => {
+    const bytes = Buffer.from(JSON.stringify(receiptValue()));
+    expect(receipt(bytes, 2, 0)).toEqual(receiptValue());
+    expect(() => receipt(Buffer.from('{"schema":1,' + bytes.toString('utf8').slice(1)), 2, 0)).toThrow('receipt_integrity');
+    expect(() => receipt(Buffer.from(' '.repeat(limits.line) + bytes), 2, 0)).toThrow('receipt_integrity');
+  });
+
+  it('refuses a ninth stream without allocating or retaining it', () => {
+    const root = fixture(true);
+    const reporter = configured(root);
+    for (let pid = 1; pid <= 9; pid++) {
+      reporter.onStdErr(`[WebServer] ${line({ ...enabled, pid })}`);
+    }
+    expect(reporter.capture.records).toBe(8);
+    expect(reporter.capture.streams.size).toBe(8);
+    expect(reporter.capture.faults.has('truncated')).toBe(true);
+  });
+
+  it('enforces accepted-record and physical framing-byte quotas independently', () => {
+    for (const fragmented of [false, true]) {
+      const root = fixture(true);
+      const reporter = configured(root);
+      let acceptedPhysical = 0;
+      for (let index = 0; index <= limits.records; index++) {
+        const text = line(phase(T, 1 + index % 4096, {
+          pid: 1 + Math.floor(index / 4096),
+        })).toString('utf8');
+        const chunks = fragmented ? text.match(/[\s\S]{1,10}/g) : [text];
+        const before = reporter.capture.records;
+        const framed = chunks.map((part) => `[WebServer] ${part}`);
+        for (const part of framed) reporter.onStdErr(part);
+        if (reporter.capture.records > before) {
+          acceptedPhysical += Buffer.byteLength(framed.join(''), 'utf8');
+        } else {
+          expect(reporter.capture.faults.has('truncated')).toBe(true);
+          if (fragmented) {
+            expect(reporter.capture.records).toBeLessThan(limits.records);
+            expect(acceptedPhysical + Buffer.byteLength(framed.join(''), 'utf8')).toBeGreaterThan(limits.events);
+          } else expect(reporter.capture.records).toBe(limits.records);
+          break;
+        }
+      }
+      expect(reporter.capture.bytes).toBe(acceptedPhysical);
+      expect(reporter.capture.bytes).toBeLessThanOrEqual(limits.events);
+      expect(reporter.capture.faults.has('truncated')).toBe(true);
+    }
+  }, 30_000);
+
+  it('counts framing/newlines against inbound and metadata caps without rolling loss', () => {
+    const root = fixture(true);
+    const reporter = configured(root);
+    const full = '[WebServer] ' + 'x'.repeat(limits.inbound - 13) + '\n';
+    expect(Buffer.byteLength(full, 'utf8')).toBe(limits.inbound);
+    reporter.onStdErr(full);
+    expect(reporter.capture.faults.has('truncated')).toBe(false);
+    reporter.onStdErr('[WebServer] x\n');
+    expect(reporter.capture.faults.has('truncated')).toBe(true);
+    const control = join(runDirectory(root), 'control.ndjson');
+    const existing = readFileSync(control).length;
+    put(root, 'ci-artifact/recipe-create-evidence/run/applicability.json',
+      Buffer.alloc(limits.metadata - existing - line({ kind: 'probe' }).length, 32));
+    reporter.capture.control({ kind: 'probe' });
+    const before = readFileSync(control);
+    expect(() => reporter.capture.control({ kind: 'probe' })).toThrow('truncated');
+    expect(readFileSync(control)).toEqual(before);
+  });
+});
+
+describe('independent receipt ledger and real finalizer dispatch', () => {
+  it('retains T with its observed server phase through the synthetic contract wiring', () => {
+    const { root } = ready();
+    const retained = execute(script, ['retain', root]);
+    expect(retained.status, retained.stderr).toBe(0);
+    const summary = JSON.parse(readFileSync(join(root, 'playwright-report/recipe-create-evidence/summary.json'), 'utf8'));
+    expect(summary.state).toBe('fixture_candidate');
+    expect(summary.coverage).toBe('prefix_only');
+    expect(summary.receipts).toEqual([receiptValue()]);
+    expect(summary.conformance.accepted).toBeGreaterThan(0);
+    expect(summary.conformance.rejected).toBeGreaterThan(0);
+  });
+
+  it.each(['nonce', 'worker', 'retry', 'save', 'missing', 'duplicate', 'key', 'identity', 'repeat'])('refuses raw %s corruption without changing the prior onTestEnd ledger', (mode) => {
+    const { root } = ready();
+    const ledger = readFileSync(join(runDirectory(root), 'ledger.ndjson'));
+    const path = join(root, 'playwright-report/results.json');
+    const raw = JSON.parse(readFileSync(path, 'utf8'));
+    const spec = raw.suites[0].specs[0];
+    const result = spec.tests[0].results[0];
+    const value = receiptValue();
+    if (mode === 'nonce') value.fixture_nonce = U;
+    if (mode === 'worker') value.worker = 3;
+    if (mode === 'retry') value.retry = 1;
+    if (mode === 'save') value.save = 2;
+    result.attachments[0].body = Buffer.from(JSON.stringify(value)).toString('base64');
+    if (mode === 'missing') result.attachments = [];
+    if (mode === 'duplicate') result.attachments.push(result.attachments[0]);
+    if (mode === 'key') result.attachments[0].body = Buffer.from('{"schema":1,' + JSON.stringify(value).slice(1)).toString('base64');
+    if (mode === 'identity') spec.id = 'other-test';
+    if (mode === 'repeat') raw.config.projects[0].repeatEach = 2;
+    writeFileSync(path, line(raw));
+    expectRefusal(execute(script, ['retain', root]), 'receipt_integrity');
+    expect(readFileSync(join(runDirectory(root), 'ledger.ndjson'))).toEqual(ledger);
+  });
+
+  it.each([T, V])('cannot fill selected nonce %s from a positive U phase', (n) => {
+    const { root } = ready(n, [enabled, phase(U)]);
+    expectRefusal(execute(script, ['retain', root]), 'candidate_integrity');
+  });
+
+  it('cannot certify a selected phase without its matching enabled stream', () => {
+    const { root } = ready(T, [phase(T)]);
+    expectRefusal(execute(script, ['retain', root]), 'candidate_integrity');
+  });
+});
+
+describe('compiled probe boundary controls (not production bundle proof)', () => {
+  it('admits only original registration shapes, denying extra top-level work', () => {
+    const body = '"use strict";var t={};t.id=2;t.ids=[2];t.modules={9:(m)=>{m.exports=require("node:fs")}};var r=require("../webpack-runtime.js");r.C(t);var e=r.X(0,[3],()=>r(r.s=1));module.exports=e;';
+    const file = (text) => ({ path: resolve('ci-artifact', 'synthetic-entry.js'), bytes: Buffer.from(text) });
+    expect(registration(file(body)).modules.map((m) => m.id)).toEqual(['9']);
+    for (const mutant of [
+      'process.exit();' + body,
+      body.replace('r.C(t);', 'r.X(0,[],()=>{});r.C(t);'),
+      body.replace('r.C(t);', 'r.C(t);require("node:http");'),
+      body.replace('t.id=2;', 't.id=sideEffect();'),
+    ]) expect(() => registration(file(mutant))).toThrow('unsupported');
+  });
+
+  it('uses a closed child environment with all five cases, without ambient credentials or a DB', () => {
+    expect(cases).toEqual(['valid', 'missing_bypass', 'changed_bypass', 'missing_url', 'changed_url']);
+    expect(childEnvironment('missing_bypass')).not.toHaveProperty('NEXT_PUBLIC_DEV_AUTH_BYPASS');
+    expect(childEnvironment('changed_bypass').NEXT_PUBLIC_DEV_AUTH_BYPASS).toBe('0');
+    expect(childEnvironment('missing_url')).not.toHaveProperty('NEXT_PUBLIC_APP_URL');
+    expect(childEnvironment('changed_url').NEXT_PUBLIC_APP_URL).toBe('http://localhost:3001');
+    expect(Object.keys(childEnvironment('valid')).sort()).toEqual([
+      'CI', 'E2E_DISPOSABLE_DATABASE', 'E2E_IDENTITY_SELECTOR', 'GITHUB_ACTIONS', 'GITHUB_JOB',
+      'NEXT_PUBLIC_APP_URL', 'NEXT_PUBLIC_DEV_AUTH_BYPASS', 'RECIPE_CREATE_CI_DIAGNOSTICS', 'SKIP_ENV_VALIDATION',
+    ].sort());
+  });
+
+  it('does not score a spawn, loader, malformed or empty failure as an intended negative', () => {
+    for (const result of [
+      { error: new Error('spawn'), status: null, signal: null },
+      { status: 1, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.from('unsupported\n') },
+      { status: 0, signal: null, stdout: Buffer.from('{}\n'), stderr: Buffer.alloc(0) },
+    ]) expect(() => verifyChild('missing_url', result)).toThrow('compiled_integrity');
+  });
+
+  it('requires positive binding/operation controls before scoring the named fold counterfactual', () => {
+    const success = [
+      enabled,
+      phase(),
+      phase(T, 3, { phase: 'action_settled', outcome: 'ok' }),
+      { ...phase(T, 4), invocation: 2, attribution: 'unlinked' },
+      { ...phase(T, 5), invocation: 2, attribution: 'unlinked', phase: 'action_settled', outcome: 'threw' },
+    ];
+    for (const r of success.filter((r) => r.attribution === 'unlinked')) {
+      delete r.fixture;
+      delete r.fixture_nonce;
+    }
+    const rejected = { v: 2, coverage: 'prefix_only', event: 'recipe_create_ci_capture',
+      state: 'activation_rejected', reason: 'venue_mismatch' };
+    const response = (name, original, mutant = success) => ({
+      status: 0, signal: null,
+      stdout: line({ v: 1, case: name, bound: true, operation: true, asyncBaseline: false,
+        registrations: 2, mutantRegistrations: 2 }),
+      stderr: Buffer.concat([...original, ...mutant].map(line)),
+    });
+    expect(verifyChild('valid', response('valid', success)).foldedCounterfactualRejected).toBe(false);
+    expect(verifyChild('missing_url', response('missing_url', [rejected])).foldedCounterfactualRejected).toBe(true);
+    expect(() => verifyChild('missing_url', response('missing_url', success)))
+      .toThrow('compiled-runtime-declaration-refused');
+    expect(() => verifyChild('missing_url', response('missing_url', [rejected], [rejected])))
+      .toThrow('compiled_integrity');
+  });
+
+  it('retains exact source hashes rather than claiming source absence from an empty population', () => {
+    const root = fixture();
+    expect(sourceState(root).hashes).toHaveLength(3);
+    expect(sourceState(root).hashes[0]).toBe(digest(readFileSync(join(root, 'src/server/recipes/actions.ts'))));
+    const path = relative(root, join(root, 'src/server/recipes/actions.ts'));
+    unlinkSync(join(root, path));
+    expect(() => sourceState(root)).toThrow();
+  });
+});

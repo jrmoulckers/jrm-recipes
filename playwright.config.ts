@@ -28,6 +28,9 @@ export default defineConfig({
         ['github'],
         ['html', { open: 'never' }],
         ['json', { outputFile: 'playwright-report/results.json' }],
+        ...(process.env.RECIPE_CREATE_CI_DIAGNOSTICS === '1'
+          ? [['./scripts/recipe-create-reporter.mjs'] as [string]]
+          : []),
       ]
     : [
         ['list'],
@@ -58,6 +61,9 @@ export default defineConfig({
       SKIP_ENV_VALIDATION: '1',
       NEXT_PUBLIC_APP_URL: baseURL,
       NEXT_PUBLIC_DEV_AUTH_BYPASS: '1',
+      ...(process.env.RECIPE_CREATE_CI_DIAGNOSTICS === '1'
+        ? { RECIPE_CREATE_CI_DIAGNOSTICS: '1' }
+        : {}),
       // Forward a caller-provided DATABASE_URL so the built server talks to the
       // seeded Postgres, letting data-backed journeys (recipe detail, Cook Mode)
       // run. When unset, data-dependent specs skip gracefully (issue #233).
