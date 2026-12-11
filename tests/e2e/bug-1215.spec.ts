@@ -40,7 +40,7 @@ const handoffs = [
 ] as const;
 
 const test = base.extend<{ carbonara: Fixture }>({
-  carbonara: async ({ page, context, baseURL }, use) => {
+  carbonara: async ({ page, context, baseURL }, provideFixture) => {
     const loopback = ['localhost', '127.0.0.1', '[::1]'];
     const databaseUrl = process.env.DATABASE_URL;
     if (!baseURL || !loopback.includes(new URL(baseURL).hostname)) {
@@ -105,7 +105,7 @@ const test = base.extend<{ carbonara: Fixture }>({
       });
       const authored = await snapshot();
       expect(authored).toHaveLength(6);
-      await use({
+      await provideFixture({
         id,
         slug,
         path: `/recipes/${owner.slug}/${slug}`,
