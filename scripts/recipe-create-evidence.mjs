@@ -4,6 +4,8 @@
  * A callback checkpoint is not a producer frontier; every candidate is prefix_only.
  */
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import {
   closeSync,
   constants,
@@ -340,6 +342,123 @@ const consumerPaths = [
   'tests/e2e/bug-1180.spec.ts',
 ];
 const diagnostic = /recipe_create_ci_|recipe-create-ci-fixture-key|create-ci-diagnostics|__heirloomCreateCi|\bobserveCreateRecipe\b|\brecordCreatePhase\b|\bretainCreateFixtureKey\b/;
+const formatRoster = Object.freeze([
+  'scripts/recipe-create-compiled-probe.mjs',
+  'scripts/recipe-create-evidence.mjs',
+  'scripts/recipe-create-evidence.test.mjs',
+  'scripts/workflow-policy.test.mjs',
+]);
+class FormatReportFault extends Error {
+  constructor(reason) {
+    super(`source-format-report:${reason}`);
+  }
+}
+async function reportCanonicalFormat(root) {
+  if (root !== repository) throw new FormatReportFault('scope');
+  const require = createRequire(import.meta.url);
+  let prettier;
+  let tailwindVersion;
+  try {
+    prettier = await import('prettier');
+    let directory = dirname(require.resolve('prettier-plugin-tailwindcss'));
+    for (;;) {
+      ownedPath(root, directory);
+      const manifest = join(directory, 'package.json');
+      if (existsSync(manifest)) {
+        // Installed dependency manifests may legitimately be pnpm hardlinks.
+        const fd = openSync(manifest, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+        let bytes;
+        try {
+          const stat = fstatSync(fd);
+          if (!stat.isFile() || stat.size > limits.member) throw new FormatReportFault('version');
+          bytes = readFileSync(fd);
+          if (bytes.length > limits.member) throw new FormatReportFault('version');
+        } finally {
+          closeSync(fd);
+        }
+        const data = JSON.parse(bytes.toString('utf8'));
+        if (data.name === 'prettier-plugin-tailwindcss') {
+          tailwindVersion = data.version;
+          break;
+        }
+      }
+      if (directory === root) throw new FormatReportFault('version');
+      directory = dirname(directory);
+    }
+  } catch {
+    throw new FormatReportFault('version');
+  }
+  if (prettier.version !== '3.9.6' || tailwindVersion !== '0.8.1') {
+    throw new FormatReportFault('version');
+  }
+  let commit;
+  try {
+    commit = execFileSync('git', ['rev-parse', '--verify', 'HEAD'], {
+      cwd: root, encoding: 'utf8',
+    }).trim();
+    if (!/^[0-9a-f]{40}$/.test(commit)) throw new FormatReportFault('source');
+  } catch {
+    throw new FormatReportFault('source');
+  }
+  const frames = [];
+  const frame = (value) => {
+    const bytes = Buffer.from(`RECIPE_CREATE_FORMAT_V1 ${JSON.stringify(value)}\n`, 'utf8');
+    if (bytes.length > 6 * 1024) throw new FormatReportFault('oversize');
+    frames.push(bytes);
+  };
+  frame({ kind: 'begin', v: 1, commit, files: formatRoster.length, node: process.versions.node,
+    prettier: prettier.version, tailwind: tailwindVersion });
+  for (const file of formatRoster) {
+    let original;
+    try {
+      original = readBounded(root, join(root, file), limits.member);
+      if (!Buffer.from(original.toString('utf8'), 'utf8').equals(original)) {
+        throw new FormatReportFault('source');
+      }
+    } catch {
+      throw new FormatReportFault('source');
+    }
+    let config;
+    let formatted;
+    try {
+      const path = join(root, file);
+      const configFile = await prettier.resolveConfigFile(path);
+      if (!configFile || resolve(configFile) !== join(root, 'prettier.config.js')) {
+        throw new FormatReportFault('config');
+      }
+      config = await prettier.resolveConfig(path, { editorconfig: true });
+      if (!config || !(await prettier.getFileInfo(path, {
+        ignorePath: join(root, '.prettierignore'), resolveConfig: true,
+      })).inferredParser) throw new FormatReportFault('config');
+      formatted = Buffer.from(await prettier.format(original.toString('utf8'), {
+        ...config, filepath: path,
+      }), 'utf8');
+    } catch {
+      throw new FormatReportFault('config');
+    }
+    if (formatted.length > limits.member) throw new FormatReportFault('oversize');
+    const encoded = formatted.toString('base64');
+    const chunks = Math.ceil(encoded.length / 4096);
+    frame({ kind: 'file', file, originalBytes: original.length, originalSha256: digest(original),
+      formattedBytes: formatted.length, formattedSha256: digest(formatted),
+      configSha256: digest(Buffer.from(JSON.stringify(config), 'utf8')), chunks });
+    for (let index = 0; index < chunks; index++) {
+      frame({ kind: 'chunk', file, index, chunks, data: encoded.slice(index * 4096, (index + 1) * 4096) });
+    }
+  }
+  const prefix = Buffer.concat(frames);
+  frame({ kind: 'end', files: formatRoster.length, records: frames.length + 1,
+    bytesBeforeEnd: prefix.length, sha256: digest(prefix) });
+  const report = Buffer.concat(frames);
+  if (report.length > 1024 * 1024) throw new FormatReportFault('oversize');
+  try {
+    for (const bytes of frames) {
+      if (writeSync(1, bytes) !== bytes.length) throw new FormatReportFault('output');
+    }
+  } catch {
+    throw new FormatReportFault('output');
+  }
+}
 
 export function sourceState(root = repository) {
   const consumers = consumerPaths.map((path) => parseSource(root, path));
@@ -834,7 +953,8 @@ export async function main(args = process.argv.slice(2)) {
   const [mode, rootArg, ...extra] = args;
   const root = rootArg ? resolve(rootArg) : repository;
   if (extra.length) fail('schema');
-  if (mode === 'prepare') {
+  if (mode === 'format') await reportCanonicalFormat(root);
+  else if (mode === 'prepare') {
     const state = applicability(root);
     metadataWrite(root, 'applicability.json', state);
     if (process.env.GITHUB_OUTPUT) {
@@ -868,7 +988,8 @@ export async function main(args = process.argv.slice(2)) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
-    console.error(error instanceof EvidenceFault ? error.message : 'recipe-create-evidence:capture_failed');
+    console.error(error instanceof EvidenceFault || error instanceof FormatReportFault ?
+      error.message : 'recipe-create-evidence:capture_failed');
     process.exitCode = 1;
   });
 }

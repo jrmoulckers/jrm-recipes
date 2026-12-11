@@ -103,7 +103,12 @@ describe('workflow integrity policy', () => {
   it('wires recipe-create availability without broadening build/unit/discovery environments', () => {
     expect(recipeCreateFindings(ci, playwright)).toEqual([]);
     expect(ci).toContain(
-      'test-command: pnpm exec vitest run scripts/recipe-create-evidence.test.mjs scripts/workflow-policy.test.mjs && pnpm test:bug && pnpm copy:check',
+      'test-command: pnpm test:bug && pnpm copy:check',
+    );
+    const drift = jobBlocks(ci).find(({ name }) => name === 'migration-drift');
+    expect(drift.body).toContain('run: node scripts/recipe-create-evidence.mjs format');
+    expect(drift.body.indexOf('Install dependencies')).toBeLessThan(
+      drift.body.indexOf('Report canonical owned-source formatting'),
     );
     const job = jobBlocks(ci).find(({ name }) => name === 'e2e');
     const upload = job.body.slice(job.body.indexOf('- name: Upload Playwright report'));

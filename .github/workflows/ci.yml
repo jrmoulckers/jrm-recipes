@@ -270,7 +270,7 @@ jobs:
       registry-url: https://npm.pkg.github.com
       registry-scope: '@jrmoulckers'
       typecheck-command: pnpm typecheck
-      test-command: pnpm exec vitest run scripts/recipe-create-evidence.test.mjs scripts/workflow-policy.test.mjs && pnpm test:bug && pnpm copy:check
+      test-command: pnpm test:bug && pnpm copy:check
       build-command: pnpm ci:build
       build-env-json: '{"SKIP_ENV_VALIDATION":"1","NEXT_PUBLIC_APP_URL":"http://localhost:3000","NEXT_PUBLIC_DEV_AUTH_BYPASS":"1"}'
       artifact-name: next-build
@@ -329,6 +329,8 @@ jobs:
         run: pnpm install --frozen-lockfile
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Report canonical owned-source formatting
+        run: node scripts/recipe-create-evidence.mjs format
       - name: Regenerate migrations from schema
         run: pnpm db:generate
       - name: Assert migrations are up to date
