@@ -1,6 +1,32 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { RECONNECT_DELAY_MS, scheduleReconnect } from './offline-reconnect';
+import { RECONNECT_DELAY_MS, recoverOfflinePage, scheduleReconnect } from './offline-reconnect';
+
+describe('recoverOfflinePage (#1219)', () => {
+  it.each(['/~offline', '/~offline/'])(
+    'replaces explicit %s with home instead of reloading the utility document',
+    (pathname) => {
+      const location = { pathname, replace: vi.fn(), reload: vi.fn() };
+
+      recoverOfflinePage(location);
+
+      expect(location.replace).toHaveBeenCalledExactlyOnceWith('/');
+      expect(location.reload).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['/', '/recipes/a/recipe', '/recipes/a/recipe/cook'])(
+    'reloads fallback at original destination %s without redirecting home',
+    (pathname) => {
+      const location = { pathname, replace: vi.fn(), reload: vi.fn() };
+
+      recoverOfflinePage(location);
+
+      expect(location.reload).toHaveBeenCalledOnce();
+      expect(location.replace).not.toHaveBeenCalled();
+    },
+  );
+});
 
 describe('scheduleReconnect', () => {
   it('schedules a reload and reports retrying when online', () => {
