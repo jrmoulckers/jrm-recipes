@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
+import { fromZodError } from '~/server/action-result';
 import { recipeInput, recipeWriteInput } from './validation';
 
 describe.each([
@@ -30,6 +32,13 @@ describe.each([
       expect(result.success).toBe(false);
       if (!result.success) {
         expect(result.error.flatten().fieldErrors.servings).toBeDefined();
+        const previous = z
+          .object({ servings: z.number().int().min(1).max(1000).optional() })
+          .safeParse({ servings: Number(servings) });
+        expect(previous.success).toBe(false);
+        if (!previous.success) {
+          expect(fromZodError(result.error)).toEqual(fromZodError(previous.error));
+        }
       }
     },
   );
