@@ -630,6 +630,8 @@ export function sourceState(root = repository) {
 
 export function scanBuild(root = repository) {
   const files = [];
+  const resources = [];
+  let resourceBytes = 2;
   let expanded = 0;
   let bytes = 0;
   function walk(directory) {
@@ -644,18 +646,23 @@ export function scanBuild(root = repository) {
         expanded += stat.size;
         if (expanded > limits.expanded) fail('truncated');
         const rel = relative(join(root, '.next'), path).split(sep).join('/');
-        if ((rel.startsWith('server/') || rel === 'webpack-runtime.js') && path.endsWith('.js')) {
+        if ((rel.startsWith('server/') || rel === 'webpack-runtime.js') && /\.(?:js|mjs|cjs)$/i.test(path)) {
           const data = readBounded(root, path, limits.member);
           bytes += data.length;
           if (bytes > limits.serverBytes || files.length === limits.serverFiles) fail('truncated');
           files.push({ path, relative: rel, bytes: data, hash: digest(data) });
+        } else {
+          const row = [rel, stat.size];
+          resourceBytes += line(row).length;
+          if (resourceBytes > limits.metadata) fail('truncated');
+          resources.push(row);
         }
       } else fail('artifact_mismatch');
     }
   }
   walk(join(root, '.next'));
   if (!files.length) fail('artifact_mismatch');
-  return { files, bytes, expanded };
+  return { files, bytes, expanded, resources };
 }
 
 export function applicability(root = repository, build = scanBuild(root)) {
@@ -668,9 +675,77 @@ export function applicability(root = repository, build = scanBuild(root)) {
     ...(source.selection ? { selection: source.selection } : {}),
     serverFiles: build.files.length,
     serverBytes: build.bytes,
+    buildId: digest(readBounded(root, join(root, '.next', 'BUILD_ID'), limits.line)),
     expandedBytes: build.expanded,
-    artifact: digest(Buffer.concat(build.files.map(({ hash }) => Buffer.from(hash, 'ascii')))),
+    resources: build.resources,
+    artifact: digest(line(build.files.map(({ relative, hash }) => [relative, hash]))),
   };
+}
+
+function resourceMap(rows) {
+  if (!Array.isArray(rows) || line(rows).length > limits.metadata) return;
+  const map = new Map();
+  for (const row of rows) {
+    if (
+      !Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string' ||
+      Buffer.byteLength(row[0], 'utf8') > limits.line || isAbsolute(row[0]) ||
+      row[0].includes('\\') || row[0].split('/').some((part) => part === '..' || part === '.') ||
+      !int(row[1], 0, limits.expanded) || map.has(row[0])
+    ) return;
+    map.set(row[0], row[1]);
+  }
+  return map;
+}
+
+function runtimeResourceKind(path) {
+  if (/\.(?:js|mjs|cjs|wasm|node|exe|dll|so|dylib|sh|ps1|bat|cmd)$/i.test(path)) return;
+  if (path === 'trace') return 'next-trace';
+  if (path.startsWith('cache/images/')) return 'image-cache';
+  if (path.startsWith('cache/fetch-cache/')) return 'fetch-cache';
+  if (path.startsWith('cache/')) return 'next-cache';
+  for (const name of ['sitemap.xml', 'robots.txt', 'manifest.webmanifest', 'favicon.ico']) {
+    if (path === `server/app/${name}.body`) return `${name}-body`;
+    if (path === `server/app/${name}.meta`) return `${name}-meta`;
+  }
+  if (path.startsWith('server/app/') && /\.(?:body|meta|rsc|html)$/.test(path)) return 'route-cache';
+}
+
+function resourceChanges(before, after) {
+  const first = resourceMap(before?.resources);
+  const second = resourceMap(after?.resources);
+  if (!first || !second) return;
+  const changes = [];
+  for (const path of [...new Set([...first.keys(), ...second.keys()])].sort()) {
+    if (first.has(path) === second.has(path) && first.get(path) === second.get(path)) continue;
+    changes.push({
+      kind: runtimeResourceKind(path) ?? 'unclassified',
+      before: first.has(path) ? first.get(path) : null,
+      after: second.has(path) ? second.get(path) : null,
+    });
+  }
+  return changes;
+}
+
+export function sameApplicability(before, after) {
+  if (
+    !before ||
+    !after ||
+    !int(before.expandedBytes, 1, limits.expanded) ||
+    !int(after.expandedBytes, 1, limits.expanded)
+  )
+    return false;
+  const changes = resourceChanges(before, after);
+  if (!changes || changes.some((change) => change.kind !== 'next-trace')) return false;
+  const delta = changes.reduce((sum, change) => sum + (change.after ?? 0) - (change.before ?? 0), 0);
+  if (after.expandedBytes - before.expandedBytes !== delta) return false;
+  const first = { ...before };
+  const second = { ...after };
+  // Next's runtime trace stays budgeted independently of immutable implementation identity.
+  delete first.expandedBytes;
+  delete second.expandedBytes;
+  delete first.resources;
+  delete second.resources;
+  return line(first).equals(line(second));
 }
 
 export const runDirectory = (root) => join(root, 'ci-artifact', 'recipe-create-evidence', 'run');
@@ -1129,7 +1204,9 @@ export async function retain(root = repository) {
       'source',
       'serverFiles',
       'serverBytes',
+      'buildId',
       'expandedBytes',
+      'resources',
       'artifact',
       'selection',
     ];
@@ -1148,8 +1225,18 @@ export async function retain(root = repository) {
     )
       fail('truncated');
     if (writeSync(1, observation) !== observation.length) fail('capture_failed');
-    fail('artifact_mismatch');
+    let controlBytes = observation.length;
+    const changes = resourceChanges(state, actual);
+    if (changes) {
+      for (const [ordinal, change] of changes.entries()) {
+        const bytes = line({ event: 'recipe_create_runtime_resource', ordinal, ...change });
+        controlBytes += bytes.length;
+        if (bytes.length > limits.line || metadataBytes(root) + controlBytes > limits.metadata) fail('truncated');
+        if (writeSync(1, bytes) !== bytes.length) fail('capture_failed');
+      }
+    }
   }
+  if (!sameApplicability(state, actual)) fail('artifact_mismatch');
   const output = join(root, 'playwright-report', 'recipe-create-evidence');
   if (!actual.present) {
     writeOwned(

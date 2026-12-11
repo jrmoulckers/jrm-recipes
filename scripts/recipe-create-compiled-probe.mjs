@@ -23,6 +23,7 @@ import {
   readBounded,
   repository,
   runDirectory,
+  sameApplicability,
   scanBuild,
   visit,
   writeOwned,
@@ -625,7 +626,7 @@ async function operationProof(observer, asyncBaseline) {
 async function child(name, root) {
   if (!cases.includes(name)) fail('schema');
   const build = scanBuild(root);
-  if (!line(metadataRead(root, 'applicability.json')).equals(line(applicability(root, build))))
+  if (!sameApplicability(metadataRead(root, 'applicability.json'), applicability(root, build)))
     fail('artifact_mismatch');
   const binding = resolveBinding(build);
   const mutant = readBounded(root, join(runDirectory(root), 'fold-mutant.js'), limits.member);
@@ -772,7 +773,7 @@ export function probe(root = repository) {
   const state = metadataRead(root, 'applicability.json');
   const build = scanBuild(root);
   const actual = applicability(root, build);
-  if (!line(state).equals(line(actual))) fail('artifact_mismatch');
+  if (!sameApplicability(state, actual)) fail('artifact_mismatch');
   if (!state.present) {
     console.log('feature_absent compiled_not_applicable');
     return;

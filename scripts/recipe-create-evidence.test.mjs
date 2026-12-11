@@ -9,7 +9,9 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmdirSync,
+  truncateSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -109,6 +111,7 @@ const marker = 'recipe_create_ci_capture';
       ? "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{const marker='recipe_create_ci_phase';}};"
       : "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{}};",
   );
+  put(root, '.next/BUILD_ID', 'control-build\n');
   return root;
 }
 function execute(path, args) {
@@ -447,11 +450,11 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
     const root = fixture();
     const prepared = execute(script, ['prepare', root]);
     expect(prepared.status, prepared.stderr).toBe(0);
-    put(
-      root,
-      '.next/server/chunks/1.js',
-      "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{return 1;}};",
-    );
+    const path = join(root, '.next/server/chunks/1.js');
+    const original = readFileSync(path, 'utf8');
+    const changed = original.replace('exports.id=1', 'exports.id=2');
+    expect(Buffer.byteLength(changed)).toBe(Buffer.byteLength(original));
+    writeFileSync(path, changed);
     const result = execute(script, ['retain', root]);
     expectRefusal(result, 'artifact_mismatch', 'server-JS-change-must-refuse');
     const observation = result.stdout
@@ -460,8 +463,83 @@ describe('recipe-create availability CLI (bootstrap, not backend activation)', (
       .map((text) => JSON.parse(text))
       .find((record) => record.event === 'recipe_create_artifact_binding');
     expect(observation.changed).toContain('artifact');
-    expect(observation.changed).toContain('serverBytes');
+    expect(observation.changed).not.toContain('serverBytes');
+    const renamed = fixture();
+    expect(execute(script, ['prepare', renamed]).status).toBe(0);
+    renameSync(
+      join(renamed, '.next/server/chunks/1.js'),
+      join(renamed, '.next/server/chunks/2.js'),
+    );
+    expectRefusal(
+      execute(script, ['retain', renamed]),
+      'artifact_mismatch',
+      'server-JS-rename-must-refuse',
+    );
+    const changedBuild = fixture();
+    expect(execute(script, ['prepare', changedBuild]).status).toBe(0);
+    put(changedBuild, '.next/BUILD_ID', 'changed-build\n');
+    expectRefusal(
+      execute(script, ['retain', changedBuild]),
+      'artifact_mismatch',
+      'build-identity-change-must-refuse',
+    );
   });
+
+  it('retains complete source/artifact absence across bounded runtime trace growth through the real lifecycle', () => {
+    const root = fixture();
+    const prepared = execute(script, ['prepare', root]);
+    expect(prepared.status, prepared.stderr).toBe(0);
+    const probe = execute(compiled, [root]);
+    expect(probe.status, probe.stderr).toBe(0);
+    expect(probe.stdout).toContain('compiled_not_applicable');
+    put(root, '.next/trace', 'bounded runtime trace data\n');
+    const retained = execute(script, ['retain', root]);
+    expect(retained.status, 'bounded trace size is not compiled implementation identity').toBe(0);
+    expect(retained.stdout).toContain('feature_absent compiled_not_applicable receipt_not_applicable');
+    const source = readFileSync(script, 'utf8');
+    const anchor = 'sameApplicability(state, actual)';
+    expect(source.split(anchor)).toHaveLength(2);
+    const old = fixture();
+    expect(execute(script, ['prepare', old]).status).toBe(0);
+    put(old, '.next/trace', 'bounded runtime trace data\n');
+    const mutant = join(old, 'old-resource-equality.mjs');
+    put(old, 'old-resource-equality.mjs', source.replace(anchor, 'line(state).equals(line(actual))'));
+    expectRefusal(
+      execute(mutant, ['retain', old]),
+      'artifact_mismatch',
+      'old-resource-equality-must-reject',
+    );
+    console.info(JSON.stringify({
+      event: 'recipe_create_resource_identity_control',
+      boundedTrace: 'retained',
+      oldEquality: 'named_artifact_mismatch',
+      credit: 'compiled_not_applicable',
+    }));
+  }, 30_000);
+
+  it('refuses executable cache additions instead of treating them as mutable resource growth', () => {
+    const root = fixture();
+    expect(execute(script, ['prepare', root]).status).toBe(0);
+    put(root, '.next/cache/injected.js', 'export const injected = true;\n');
+    expectRefusal(
+      execute(script, ['retain', root]),
+      'artifact_mismatch',
+      'new-executable-cache-member-must-refuse',
+    );
+  });
+
+  it('rechecks the unchanged expanded-byte cap at its exact threshold and one byte beyond', () => {
+    for (const extra of [0, 1]) {
+      const root = fixture();
+      expect(execute(script, ['prepare', root]).status).toBe(0);
+      const initial = JSON.parse(readFileSync(join(runDirectory(root), 'applicability.json'), 'utf8'));
+      put(root, '.next/trace', '');
+      truncateSync(join(root, '.next/trace'), limits.expanded - initial.expandedBytes + extra);
+      const result = execute(script, ['retain', root]);
+      if (extra === 0) expect(result.status, result.stderr).toBe(0);
+      else expectRefusal(result, 'truncated', 'expanded-byte-overflow-must-refuse');
+    }
+  }, 30_000);
 
   it.each(['partial', 'renamed', 'compiled-only'])(
     'refuses the %s corrupted-positive input through prepare',
