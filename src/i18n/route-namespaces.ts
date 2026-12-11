@@ -29,6 +29,7 @@ export const SHELL_NAMESPACES: readonly string[] = [
   'errors',
   'footer',
   'localeSwitcher',
+  'metadata',
   'nav',
   'notifications',
   'privacy',
