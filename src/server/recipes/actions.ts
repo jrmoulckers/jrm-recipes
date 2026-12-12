@@ -20,6 +20,7 @@ import { importRecipeFromUrl, type ImportResult } from './import';
 import { parseRecipeText } from './import-text';
 import { recipeWriteInput, type RecipeInput } from './validation';
 import { recipeTag } from './cache-tags';
+import { observeCreateRecipe, recordCreatePhase } from './create-ci-diagnostics';
 import { diffRecipeSnapshots, type RecipeDiff } from '~/lib/recipe-diff';
 import { recipeToInput } from './timeline';
 import { getRecipeForViewer } from './loaders';
@@ -61,13 +62,16 @@ function groupForbiddenResult(): ActionResult {
 const runCreateRecipe = authedAction({
   input: recipeWriteInput,
   handler: async (data, user): Promise<ActionResult> => {
+    recordCreatePhase('handler_entered');
     // Throttle write spam / storage exhaustion (issue #199).
     if (!checkRateLimit('recipeWrite', user.id).ok) return fail(RATE_LIMITED_MESSAGE);
     // Soft-limit (issue #318): free tiers cap the number of saved recipes. Refuse
     // only *new* creates once at/over the cap and hand the UI an upgrade-flagged
     // result. Existing recipes stay fully editable/viewable, and an unlimited plan
     // (or unconfigured billing) resolves to `ok`, so nothing is ever hard-blocked.
+    recordCreatePhase('limit_entered');
     const limit = await getLimitStatus(user, 'maxRecipes', 'recipes');
+    recordCreatePhase('limit_returned');
     if (limit.state === 'blocked') {
       return {
         ok: false,
@@ -105,10 +109,13 @@ const runCreateRecipe = authedAction({
           }
         })();
       }
+      recordCreatePhase('revalidation_entered');
       revalidatePath('/recipes');
       revalidatePath('/');
       await revalidateRecipePaths({ ...recipe, cook: user.slug });
       revalidateRecipeTags(recipe.id);
+      recordCreatePhase('revalidation_returned');
+      recordCreatePhase('handler_ok_ready');
       return ok({ id: recipe.id, slug: recipe.slug, cook: user.slug });
     } catch (error) {
       if (isForbidden(error)) return groupForbiddenResult();
@@ -118,7 +125,7 @@ const runCreateRecipe = authedAction({
 });
 
 export async function createRecipeAction(input: RecipeInput): Promise<ActionResult> {
-  return runCreateRecipe(input);
+  return observeCreateRecipe(input, () => runCreateRecipe(input));
 }
 
 const runUpdateRecipe = authedAction({
