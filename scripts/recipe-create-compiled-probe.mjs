@@ -62,6 +62,12 @@ const stages = new Set([
   'lookup-binding',
   'dependency-signature',
   'dependency-closure',
+  'dependency-binding',
+  'dependency-lookup',
+  'dependency-arity',
+  'dependency-id',
+  'dependency-native',
+  'binding-witness',
   'registration',
   'runtime-bootstrap',
   'table-registration',
@@ -78,6 +84,8 @@ const requireProvenance = new WeakMap();
 const ownerRoles = new WeakMap();
 const executableProfiles = new WeakMap();
 const startupProvenance = new WeakMap();
+const bindingCheckers = new WeakMap();
+const helperProfiles = new WeakMap();
 
 export function atStage(stage, operation) {
   if (!stages.has(stage)) fail('schema');
@@ -97,6 +105,13 @@ export function atStage(stage, operation) {
     }
     throw error;
   }
+}
+
+function valueIdentifier(node) {
+  const parent = node.parent;
+  return !inertPropertyName(node) &&
+    !((ts.isLabeledStatement(parent) || ts.isBreakStatement(parent) ||
+      ts.isContinueStatement(parent)) && parent.label === node);
 }
 
 export function refusalRecord(error) {
@@ -975,8 +990,182 @@ function executableOriginal(candidates, runtime) {
   );
 }
 
+function bindingChecker(ast) {
+  if (bindingCheckers.has(ast)) return bindingCheckers.get(ast);
+  const name = ast.fileName;
+  const sameFile = (file) => resolve(file) === resolve(name);
+  const program = ts.createProgram([name], {
+    allowJs: true,
+    noLib: true,
+    noResolve: true,
+    types: [],
+    target: ts.ScriptTarget.Latest,
+    module: ts.ModuleKind.CommonJS,
+  }, {
+    getSourceFile: (file) => sameFile(file) ? ast : undefined,
+    getDefaultLibFileName: () => '',
+    writeFile: unsupported,
+    getCurrentDirectory: () => dirname(name),
+    getDirectories: () => [],
+    fileExists: sameFile,
+    readFile: (file) => sameFile(file) ? ast.text : undefined,
+    getCanonicalFileName: (file) => file,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => '\n',
+  });
+  if (program.getSourceFiles().length !== 1 || program.getSourceFile(name) !== ast) unsupported();
+  const checker = program.getTypeChecker();
+  bindingCheckers.set(ast, checker);
+  return checker;
+}
+
+function referenceSymbol(checker, reference) {
+  return ts.isShorthandPropertyAssignment(reference.parent) &&
+    reference.parent.name === reference
+    ? checker.getShorthandAssignmentValueSymbol(reference.parent)
+    : checker.getSymbolAtLocation(reference);
+}
+
+function runtimeHelpers(runtime) {
+  if (helperProfiles.has(runtime)) return helperProfiles.get(runtime);
+  const { ast } = runtimeShape(runtime);
+  const checker = bindingChecker(ast);
+  const exports = visit(ast, (node) => assignment(node) &&
+    property(node.left, 'exports') && identifier(node.left.expression, 'module') &&
+    ts.isIdentifier(node.right));
+  if (exports.length !== 1) unsupported();
+  const owner = referenceSymbol(checker, exports[0].right);
+  if (!owner) unsupported();
+  const helpers = new Set();
+  for (const node of visit(ast, assignment)) {
+    if (!ts.isPropertyAccessExpression(node.left) ||
+      !ts.isIdentifier(node.left.expression) ||
+      referenceSymbol(checker, node.left.expression) !== owner ||
+      (!ts.isArrowFunction(node.right) && !ts.isFunctionExpression(node.right)) ||
+      ['C', 'X'].includes(node.left.name.text))
+      continue;
+    const loading = visit(node.right.body, (call) => ts.isCallExpression(call) &&
+      (call.expression.kind === ts.SyntaxKind.ThisKeyword ||
+        (ts.isIdentifier(call.expression) && referenceSymbol(checker, call.expression) === owner)));
+    if (!loading.length) helpers.add(node.left.name.text);
+  }
+  helperProfiles.set(runtime, helpers);
+  return helpers;
+}
+
+function moduleDependencies(entry, runtime) {
+  return atStage('dependency-binding', () => {
+    const parameter = entry.node.parameters[2];
+    if (!parameter) return { ids: [], captured: [], shadowed: [] };
+    if (!ts.isIdentifier(parameter.name) || parameter.initializer ||
+      parameter.dotDotDotToken || parameter.questionToken || parameter.modifiers?.length)
+      unsupported();
+    const checker = bindingChecker(entry.ast);
+    const binding = checker.getSymbolAtLocation(parameter.name);
+    if (!binding || binding.declarations?.length !== 1 || binding.declarations[0] !== parameter)
+      unsupported();
+    for (const node of visit(entry.node.body, (n) => ts.isWithStatement(n) ||
+      (ts.isCallExpression(n) && identifier(unparen(n.expression), 'eval')) ||
+      (identifier(n, 'arguments') && !inertPropertyName(n)))) {
+      if (!ts.isIdentifier(node)) unsupported();
+      let owner = node.parent;
+      while (owner !== entry.node && (!ts.isFunctionLike(owner) || ts.isArrowFunction(owner)))
+        owner = owner.parent;
+      if (owner === entry.node && !ts.isArrowFunction(owner)) unsupported();
+    }
+    const ids = new Set();
+    const capturedCalls = [];
+    const shadowed = [];
+    const helpers = runtimeHelpers(runtime);
+    for (const reference of visit(entry.node.body, (node) =>
+      ts.isIdentifier(node) && node.text === parameter.name.text && valueIdentifier(node))) {
+      const symbol = referenceSymbol(checker, reference);
+      if (!symbol) unsupported();
+      let expression = reference;
+      while (ts.isParenthesizedExpression(expression.parent) &&
+        expression.parent.expression === expression) expression = expression.parent;
+      const parent = expression.parent;
+      if (ts.isCallExpression(parent) && parent.expression === expression) {
+        const captured = symbol === binding;
+        if (!captured) {
+          shadowed.push({ call: parent, declarations: symbol.declarations ?? [] });
+          continue;
+        }
+        if (parent.questionDotToken) unsupported();
+        atStage('dependency-arity', () => {
+          if (parent.arguments.length !== 1) unsupported();
+        });
+        atStage('dependency-id', () => {
+          if (!numeric(parent.arguments[0])) unsupported();
+        });
+        ids.add(parent.arguments[0].text);
+        capturedCalls.push(parent);
+        continue;
+      }
+      if (symbol !== binding) continue;
+      if (ts.isPropertyAccessExpression(parent) && parent.expression === expression &&
+        !parent.questionDotToken && helpers.has(parent.name.text) &&
+        ts.isCallExpression(parent.parent) && parent.parent.expression === parent &&
+        !parent.parent.questionDotToken)
+        continue;
+      unsupported();
+    }
+    return { ids: [...ids], captured: capturedCalls, shadowed };
+  });
+}
+
+function resolverWitness(tables, runtime) {
+  return atStage('binding-witness', () => {
+    const witnesses = [];
+    for (const entry of tables) {
+      const parameter = entry.node.parameters[2];
+      if (!parameter || !ts.isIdentifier(parameter.name)) continue;
+      let captured;
+      let shadowed;
+      for (const call of visit(entry.node.body, ts.isCallExpression)) {
+        const callee = unparen(call.expression);
+        if (!identifier(callee, parameter.name.text)) continue;
+        let nested = false;
+        let declaration;
+        for (let parent = call.parent; parent && parent !== entry.node; parent = parent.parent) {
+          if (!ts.isFunctionLike(parent)) continue;
+          nested = true;
+          declaration ??= parent.parameters.find((p) => identifier(p.name, parameter.name.text));
+        }
+        if (!nested && call.arguments.length === 1 && numeric(call.arguments[0])) captured ??= call;
+        if (declaration && call.arguments.length === 0)
+          shadowed ??= { call, declaration };
+      }
+      if (captured && shadowed) witnesses.push({ entry, captured, shadowed });
+    }
+    if (!witnesses.length) unsupported();
+    const entry = executableOriginal(witnesses.map((w) => w.entry), runtime);
+    factoryOwner(entry, runtime);
+    const witness = witnesses.find((w) => w.entry === entry);
+    const dependencies = moduleDependencies(entry, runtime);
+    if (!dependencies.ids.length || !dependencies.captured.includes(witness.captured) ||
+      !dependencies.shadowed.some((s) => s.call === witness.shadowed.call &&
+        s.declarations.includes(witness.shadowed.declaration)))
+      unsupported();
+    const text = entry.file.bytes.toString('utf8');
+    return {
+      v: 1,
+      event: 'recipe_create_binding_compatibility',
+      state: 'compatible',
+      scope: 'ast_only',
+      owner: entry.file.hash,
+      factory: digest(Buffer.from(text.slice(entry.node.getStart(), entry.node.end), 'utf8')),
+      population: witnesses.length,
+      captured: dependencies.captured.length,
+      shadowed: dependencies.shadowed.length,
+      factoriesExecuted: 0,
+      backend: 'not_applicable',
+    };
+  });
+}
+
 export function selectOriginalFactory(candidates, runtime) {
-  if (!candidates.length) return atStage('dependency-closure', unsupported);
+  if (!candidates.length) return atStage('dependency-lookup', unsupported);
   for (const candidate of candidates)
     atStage('table-owner', () => factoryOwner(candidate, runtime));
   const signature = (candidate) =>
@@ -1122,29 +1311,23 @@ function privateBinding(runtime, tables) {
       return atStage('table-owner', unsupported);
     chosen.set(entry.file.path, wrapper);
     closure.set(id, entry);
+    const checker = bindingChecker(entry.ast);
+    const nativeReferences = visit(entry.node.body, (n) => identifier(n, 'require') &&
+      valueIdentifier(n) && !referenceSymbol(checker, n)?.declarations?.length);
     if (
-      visit(entry.node.body, (n) => identifier(n, 'require') && !inertPropertyName(n)).length &&
+      nativeReferences.length &&
       nativeIdentity(entry.node) === undefined
     )
       return atStage('native-identity', unsupported);
-    const parameters = entry.node.parameters;
-    const requireName = parameters[2]?.name;
+    const dependencies = moduleDependencies(entry, runtime);
+    for (const dependency of dependencies.ids) include(dependency);
     for (const call of visit(entry.node.body, ts.isCallExpression)) {
-      if (
-        requireName &&
-        ts.isIdentifier(requireName) &&
-        identifier(call.expression, requireName.text)
-      ) {
-        if (call.arguments.length !== 1 || !numeric(call.arguments[0])) unsupported();
-        include(call.arguments[0].text);
-      }
-      if (identifier(call.expression, 'require')) {
-        if (
-          call.arguments.length !== 1 ||
-          !ts.isStringLiteral(call.arguments[0]) ||
-          !natives.has(call.arguments[0].text)
-        )
-          unsupported();
+      if (identifier(call.expression, 'require') &&
+        !referenceSymbol(checker, call.expression)?.declarations?.length) {
+        atStage('dependency-native', () => {
+          if (call.arguments.length !== 1 || !ts.isStringLiteral(call.arguments[0]) ||
+            !natives.has(call.arguments[0].text)) unsupported();
+        });
         if (nativeIdentity(entry.node) !== call.arguments[0].text)
           return atStage('native-identity', unsupported);
       }
@@ -1312,6 +1495,7 @@ export function bootstrapOnly(build, root = repository) {
   const selected = atStage('registration', () => executableOriginal(tables, runtime));
   atStage('table-owner', () => factoryOwner(selected, runtime));
   const wrapper = atStage('registration', () => registration(selected.file));
+  const witness = resolverWitness(tables, runtime);
   const loaded = atStage('table-registration', () =>
     registerRuntime(
       build,
@@ -1324,7 +1508,7 @@ export function bootstrapOnly(build, root = repository) {
       root,
     ),
   );
-  return {
+  const compatibility = {
     v: 1,
     event: 'recipe_create_bootstrap_compatibility',
     state: 'compatible',
@@ -1336,6 +1520,12 @@ export function bootstrapOnly(build, root = repository) {
     factoriesExecuted: 0,
     backend: 'not_applicable',
   };
+  const proof = line(witness);
+  if (proof.length > limits.line || line(compatibility).length > limits.line ||
+    metadataBytes(root) + proof.length + line(compatibility).length > limits.metadata ||
+    writeSync(1, proof) !== proof.length)
+    fail('capture_failed');
+  return compatibility;
 }
 
 async function operationProof(observer, asyncBaseline) {

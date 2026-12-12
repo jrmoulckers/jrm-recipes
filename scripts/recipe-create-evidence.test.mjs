@@ -42,6 +42,7 @@ import {
   nativeIdentity,
   registration,
   refusalRecord,
+  resolveBinding,
   runtimeShape,
   selectOriginalFactory,
   verifyChild,
@@ -149,9 +150,10 @@ const marker = 'recipe_create_ci_capture';
   put(
     root,
     '.next/server/chunks/1.js',
-    present
-      ? "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{const marker='recipe_create_ci_phase';}};"
-      : "'use strict'; exports.id=1; exports.ids=[1]; exports.modules={1:()=>{}};",
+    "'use strict';exports.id=1;exports.ids=[1];exports.modules={" +
+      `1:(m,e,r)=>{${present ? "const marker='recipe_create_ci_phase';" : ''}` +
+      'const dependency=r(2);function lazy(a,b,r){return{get:()=>r()}}m.exports=dependency;},' +
+      '2:(m)=>{m.exports=0;}};',
   );
   put(root, '.next/server/webpack-runtime.js', runtimeModel);
   put(root, '.next/BUILD_ID', 'control-build\n');
@@ -1215,7 +1217,8 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     const ts = require('typescript');
     const text =
       `(()=>{${setup}var t={};t.id=90;t.ids=[90];` +
-      `t.modules={7:(m)=>{m.exports=require("node:fs")},999:${startup}};` +
+      `t.modules={7:(m)=>{m.exports=require("node:fs")},999:${startup},` +
+      '2:(m,e,r)=>{const dependency=r(999);function lazy(a,b,r){return{get:()=>r()}}m.exports=dependency;}};' +
       `var r=require("./webpack-runtime.js");${cBefore ? 'r.C(t);' : ''}${tail}})();`;
     put(root, `.next/server/${name}`, text);
     const bytes = Buffer.from(text);
@@ -1244,6 +1247,128 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       .filter((text) => text.startsWith('{'))
       .map((text) => JSON.parse(text))
       .find((record) => record.event === 'recipe_create_probe_refusal');
+
+  function dependencyFixture(extra = '', loader = 'r') {
+    const root = fixture();
+    put(root, '.next/server/webpack-runtime.js', runtimeModel.replace(
+      'dispatch.m = table;',
+      'dispatch.m = table;dispatch.d=(target,fields)=>{for(const key of Object.keys(fields))Object.defineProperty(target,key,{get:fields[key]})};',
+    ));
+    put(root, '.next/server/chunks/1.js',
+      `"use strict";exports.id=1;exports.ids=[1];exports.modules={1:(m,e,${loader})=>{
+        const markers=["recipe_create_ci_phase","recipe_create_ci_capture","__heirloomCreateCiV2"];
+        const dependency=${loader}(2);
+        function lazy(a,b,${loader}){Object.defineProperty(a,b,{get(){return ${loader}()}})}
+        ${extra}
+        function read(name){return Object.getOwnPropertyDescriptor(process.env,name)?.value;}
+        function observe(input,operation){
+          const bypass=read("NEXT_PUBLIC_DEV_AUTH_BYPASS");
+          const url=read("NEXT_PUBLIC_APP_URL");
+          return operation();
+        }
+        ${loader}.d(e,{observe:()=>observe});
+      },2:(m)=>{m.exports=2;},3:(m)=>{m.exports=3;}};`);
+    return root;
+  }
+
+  it('binds original outer literal dependencies without treating a getter callback as Webpack require', () => {
+    const root = dependencyFixture();
+    const build = scanBuild(root);
+    const binding = resolveBinding(build);
+    expect(binding.closure).toEqual(['1', '2']);
+    const loaded = instantiate(build, binding, undefined, root);
+    expect(loaded.observer({}, () => 'model-only')).toBe('model-only');
+    expect(resolveBinding(scanBuild(dependencyFixture('', 'require'))).closure).toEqual(['1', '2']);
+  });
+
+  it.each([
+    'function captured(){return r(3)}',
+    'function captured({load=()=>r(3)}){}',
+    'const object={get value(){return r(3)},method(){return r(3)}};',
+  ])('retains the original require captured through nested scope: %s', (body) => {
+    expect(resolveBinding(scanBuild(dependencyFixture(body))).closure).toEqual(['1', '2', '3']);
+  });
+
+  it.each([
+    'function shadow(r){return r(987654321)}',
+    'const shadow=(r=()=>{})=>r(987654321);',
+    'const shadow=(...r)=>r(987654321);',
+    'function shadow({load:r}){return r(987654321)}',
+    'function shadow(r=r(987654321)){}',
+    '{r(987654321);let r;}',
+    'try{}catch(r){r(987654321)}',
+    'try{}catch({load:r}){r(987654321)}',
+    '{const {load:r=()=>{}}={};r(987654321)}',
+    'function shadow(){r(987654321);var r;}',
+    'r:for(;;){break r}',
+    'const object={method(r){return r(987654321)},set value(r){r(987654321)}};',
+  ])('does not invent a dependency from a proven lexical or hoisted shadow: %s', (body) => {
+    expect(resolveBinding(scanBuild(dependencyFixture(body))).closure).toEqual(['1', '2']);
+  });
+
+  it.each([
+    ['function captured(id){return r(id)}', 'dependency-id'],
+    ['function captured(){return r()}', 'dependency-arity'],
+    ['const alias=r;', 'dependency-binding'],
+    ['r=()=>({});', 'dependency-binding'],
+    ['consume(r);', 'dependency-binding'],
+    ['const escaped={r};', 'dependency-binding'],
+    ['var r;', 'dependency-binding'],
+    ['r.d=()=>{};', 'dependency-binding'],
+    ['r.call(null,3);', 'dependency-binding'],
+    ['r.C({});', 'dependency-binding'],
+    ['r.X(0,[],()=>{});', 'dependency-binding'],
+    ['((eval))("r=()=>({})");', 'dependency-binding'],
+  ])('refuses dynamic or unprovable real require without executing its payload: %s', (body, stage) => {
+    let failure;
+    try {
+      resolveBinding(scanBuild(dependencyFixture(body)));
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure?.code).toBe('unsupported');
+    expect(refusalRecord(failure)).toMatchObject({ stage, reason: 'shape_refused' });
+  });
+
+  it('kills the old text-only collector at the named lexical dependency assertion', () => {
+    const root = dependencyFixture();
+    const source = readFileSync(compiled, 'utf8');
+    const anchor = 'const captured = symbol === binding;';
+    expect(source.split(anchor)).toHaveLength(2);
+    const mutant = source.replace(anchor, 'const captured = reference.text === parameter.name.text;')
+      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    put(root, 'old-text-only-require.mjs', mutant);
+    put(root, 'lexical-require-control.mjs', `
+      import assert from 'node:assert/strict';
+      import {scanBuild} from ${JSON.stringify(pathToFileURL(script).href)};
+      const {resolveBinding,refusalRecord}=await import(process.argv[2]);
+      let binding,failure;
+      try{binding=resolveBinding(scanBuild(process.argv[3]));}catch(error){failure=error;}
+      if(failure)console.error(JSON.stringify(refusalRecord(failure)));
+      assert.doesNotThrow(()=>{if(failure)throw failure;},
+        'webpack-require-uses-original-parameter-declaration');
+      assert.deepEqual(binding.closure,['1','2']);
+      console.log('webpack-require-uses-original-parameter-declaration:passed');
+    `);
+    const driver = join(root, 'lexical-require-control.mjs');
+    const positive = execute(driver, [pathToFileURL(compiled).href, root]);
+    expect(positive.status, positive.stderr).toBe(0);
+    expect(positive.stdout).toContain('webpack-require-uses-original-parameter-declaration:passed');
+    const negative = execute(driver, [pathToFileURL(join(root, 'old-text-only-require.mjs')).href, root]);
+    expect(negative.status).toBe(1);
+    expect(negative.stderr).toContain('webpack-require-uses-original-parameter-declaration');
+    expect(negative.stderr).toContain('"stage":"dependency-arity"');
+    expect(negative.stderr).toContain('"reason":"shape_refused"');
+    console.info(JSON.stringify({
+      event: 'recipe_create_lexical_dependency_control',
+      scope: 'independently_constructed_model',
+      assertion: 'webpack-require-uses-original-parameter-declaration',
+      intact: 'passed',
+      oldTextOnly: 'named_assertion_rejected',
+      factoriesExecuted: 0,
+      productionBundleCredit: false,
+    }));
+  }, 30_000);
 
   it('refuses require bindings, aliases and mutations throughout a native provider envelope', () => {
     const ts = require('typescript');
@@ -1601,6 +1726,8 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       '.next/server/chunks/1.js',
       `"use strict";exports.id=1;exports.ids=[1];exports.modules={1:(m,e,r)=>{
         const markers=["recipe_create_ci_phase","recipe_create_ci_capture","__heirloomCreateCiV2"];
+        const dependency=r(2);
+        function lazy(a,b,r){return{get:()=>r()}}
         function read(name){return Object.getOwnPropertyDescriptor(process.env,name)?.value;}
         function observe(input,operation){
           const bypass=read("NEXT_PUBLIC_DEV_AUTH_BYPASS");
@@ -1608,7 +1735,7 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
           return operation();
         }
         r.d(e,{observe:()=>observe});
-      }};`,
+      },2:(m)=>{m.exports=0;}};`,
     );
     expect(execute(script, ['prepare', root]).status).toBe(0);
     const source = readFileSync(compiled, 'utf8');
@@ -1785,10 +1912,11 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
 
   it('runs the shared bootstrap-only canary through real absent-source CLI dispatch without a factory invocation', () => {
     const root = fixture();
+    const factory = '(m,e,r)=>{const dependency=r(2);function lazy(a,b,r){return{get:()=>r()}}throw new Error("factory-must-not-run")}';
     put(
       root,
       '.next/server/chunks/1.js',
-      '"use strict";exports.id=1;exports.ids=[1];exports.modules={1:()=>{throw new Error("factory-must-not-run")}};',
+      `"use strict";exports.id=1;exports.ids=[1];exports.modules={1:${factory},2:()=>{throw new Error("dependency-must-not-run")}};`,
     );
     nativeCandidates(root, [
       '(m)=>{"use strict";m.exports=require("node:fs")}',
@@ -1807,6 +1935,20 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       scope: 'bootstrap_only',
       registrations: 1,
       nativeCohorts: 1,
+      factoriesExecuted: 0,
+      backend: 'not_applicable',
+    });
+    const witness = result.stdout.split('\n').filter((text) => text.startsWith('{'))
+      .map((text) => JSON.parse(text))
+      .find((value) => value.event === 'recipe_create_binding_compatibility');
+    expect(witness).toMatchObject({
+      state: 'compatible',
+      scope: 'ast_only',
+      owner: digest(readFileSync(join(root, '.next/server/chunks/1.js'))),
+      factory: digest(Buffer.from(factory)),
+      population: 1,
+      captured: 1,
+      shadowed: 1,
       factoriesExecuted: 0,
       backend: 'not_applicable',
     });
@@ -1854,6 +1996,18 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       reason: 'unexpected_error',
     });
     expect(JSON.stringify(refusalRecord(unknown))).not.toContain('must-not-emit-model-details');
+  }, 30_000);
+
+  it('refuses an absent AST witness through real CLI dispatch rather than reporting vacuous compatibility', () => {
+    const root = fixture();
+    put(root, '.next/server/chunks/1.js',
+      '"use strict";exports.id=1;exports.ids=[1];exports.modules={1:()=>{throw new Error("never-execute")}};');
+    expect(execute(script, ['prepare', root]).status).toBe(0);
+    const result = execute(compiled, [root]);
+    expectRefusal(result, 'unsupported');
+    expect(diagnostic(result)).toMatchObject({ stage: 'binding-witness', reason: 'shape_refused' });
+    expect(result.stdout).not.toContain('recipe_create_binding_compatibility');
+    expect(result.stdout).not.toContain('recipe_create_bootstrap_compatibility');
   }, 30_000);
 
   it('kills the old raw-signature comparison at the named strict/plain native-cohort assertion', () => {
