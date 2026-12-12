@@ -736,8 +736,7 @@ function argumentAlias(reference) {
 
 function dynamicScope(n) {
   return (
-    ts.isWithStatement(n) ||
-    (ts.isCallExpression(n) && identifier(unparen(n.expression), 'eval'))
+    ts.isWithStatement(n) || (ts.isCallExpression(n) && identifier(unparen(n.expression), 'eval'))
   );
 }
 
@@ -800,9 +799,7 @@ function originalRequire(node) {
   collect(source);
   // Only original table definitions and denied-startup callbacks have a dormant role.
   const dynamicScopes = scope.filter(dynamicScope);
-  const argumentAliases = scope
-    .filter((n) => identifier(n, 'arguments'))
-    .some(argumentAlias);
+  const argumentAliases = scope.filter((n) => identifier(n, 'arguments')).some(argumentAlias);
   const startupSafe = !role?.directStartup || startupReadOnly(source, role);
   const nativeCall = node.body.statements.at(-1)?.expression?.right;
   const nativeAssignment = node.body.statements.at(-1)?.expression;
@@ -842,9 +839,7 @@ function originalRequire(node) {
     !unprovenCalls &&
     !unprovenEffects &&
     startupSafe &&
-    scope
-      .filter((n) => identifier(n, 'require'))
-      .every(requireReference);
+    scope.filter((n) => identifier(n, 'require')).every(requireReference);
   requireProvenance.set(node, safe);
   return safe;
 }
