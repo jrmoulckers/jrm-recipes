@@ -68,6 +68,10 @@ const stages = new Set([
   'dependency-id',
   'dependency-native',
   'binding-witness',
+  'witness-population',
+  'witness-owner',
+  'witness-captured',
+  'witness-shadowed',
   'registration',
   'runtime-bootstrap',
   'table-registration',
@@ -109,9 +113,15 @@ export function atStage(stage, operation) {
 
 function valueIdentifier(node) {
   const parent = node.parent;
-  return !inertPropertyName(node) &&
-    !((ts.isLabeledStatement(parent) || ts.isBreakStatement(parent) ||
-      ts.isContinueStatement(parent)) && parent.label === node);
+  return (
+    !inertPropertyName(node) &&
+    !(
+      (ts.isLabeledStatement(parent) ||
+        ts.isBreakStatement(parent) ||
+        ts.isContinueStatement(parent)) &&
+      parent.label === node
+    )
+  );
 }
 
 export function refusalRecord(error) {
@@ -994,25 +1004,29 @@ function bindingChecker(ast) {
   if (bindingCheckers.has(ast)) return bindingCheckers.get(ast);
   const name = ast.fileName;
   const sameFile = (file) => resolve(file) === resolve(name);
-  const program = ts.createProgram([name], {
-    allowJs: true,
-    noLib: true,
-    noResolve: true,
-    types: [],
-    target: ts.ScriptTarget.Latest,
-    module: ts.ModuleKind.CommonJS,
-  }, {
-    getSourceFile: (file) => sameFile(file) ? ast : undefined,
-    getDefaultLibFileName: () => '',
-    writeFile: unsupported,
-    getCurrentDirectory: () => dirname(name),
-    getDirectories: () => [],
-    fileExists: sameFile,
-    readFile: (file) => sameFile(file) ? ast.text : undefined,
-    getCanonicalFileName: (file) => file,
-    useCaseSensitiveFileNames: () => true,
-    getNewLine: () => '\n',
-  });
+  const program = ts.createProgram(
+    [name],
+    {
+      allowJs: true,
+      noLib: true,
+      noResolve: true,
+      types: [],
+      target: ts.ScriptTarget.Latest,
+      module: ts.ModuleKind.CommonJS,
+    },
+    {
+      getSourceFile: (file) => (sameFile(file) ? ast : undefined),
+      getDefaultLibFileName: () => '',
+      writeFile: unsupported,
+      getCurrentDirectory: () => dirname(name),
+      getDirectories: () => [],
+      fileExists: sameFile,
+      readFile: (file) => (sameFile(file) ? ast.text : undefined),
+      getCanonicalFileName: (file) => file,
+      useCaseSensitiveFileNames: () => true,
+      getNewLine: () => '\n',
+    },
+  );
   if (program.getSourceFiles().length !== 1 || program.getSourceFile(name) !== ast) unsupported();
   const checker = program.getTypeChecker();
   bindingCheckers.set(ast, checker);
@@ -1020,8 +1034,7 @@ function bindingChecker(ast) {
 }
 
 function referenceSymbol(checker, reference) {
-  return ts.isShorthandPropertyAssignment(reference.parent) &&
-    reference.parent.name === reference
+  return ts.isShorthandPropertyAssignment(reference.parent) && reference.parent.name === reference
     ? checker.getShorthandAssignmentValueSymbol(reference.parent)
     : checker.getSymbolAtLocation(reference);
 }
@@ -1030,163 +1043,294 @@ function runtimeHelpers(runtime) {
   if (helperProfiles.has(runtime)) return helperProfiles.get(runtime);
   const { ast } = runtimeShape(runtime);
   const checker = bindingChecker(ast);
-  const exports = visit(ast, (node) => assignment(node) &&
-    property(node.left, 'exports') && identifier(node.left.expression, 'module') &&
-    ts.isIdentifier(node.right));
+  const exports = visit(
+    ast,
+    (node) =>
+      assignment(node) &&
+      property(node.left, 'exports') &&
+      identifier(node.left.expression, 'module') &&
+      ts.isIdentifier(node.right),
+  );
   if (exports.length !== 1) unsupported();
   const owner = referenceSymbol(checker, exports[0].right);
   if (!owner) unsupported();
   // Only these closed roles are proved; this is not an arbitrary-helper purity test.
   const helpers = new Map();
-  const definitions = visit(ast, (node) => assignment(node) &&
-    ts.isPropertyAccessExpression(node.left) && ts.isIdentifier(node.left.expression) &&
-    referenceSymbol(checker, node.left.expression) === owner &&
-    !['C', 'X'].includes(node.left.name.text) &&
-    (ts.isArrowFunction(node.right) || ts.isFunctionExpression(node.right)));
-  const ref = (node, symbol) => ts.isIdentifier(unparen(node)) &&
-    referenceSymbol(checker, unparen(node)) === symbol;
-  const member = (node, symbol, name) => ts.isPropertyAccessExpression(unparen(node)) &&
-    !unparen(node).questionDotToken && unparen(node).name.text === name &&
+  const definitions = visit(
+    ast,
+    (node) =>
+      assignment(node) &&
+      ts.isPropertyAccessExpression(node.left) &&
+      ts.isIdentifier(node.left.expression) &&
+      referenceSymbol(checker, node.left.expression) === owner &&
+      !['C', 'X'].includes(node.left.name.text) &&
+      (ts.isArrowFunction(node.right) || ts.isFunctionExpression(node.right)),
+  );
+  const ref = (node, symbol) =>
+    ts.isIdentifier(unparen(node)) && referenceSymbol(checker, unparen(node)) === symbol;
+  const member = (node, symbol, name) =>
+    ts.isPropertyAccessExpression(unparen(node)) &&
+    !unparen(node).questionDotToken &&
+    unparen(node).name.text === name &&
     ref(unparen(node).expression, symbol);
-  const truth = (node) => node.kind === ts.SyntaxKind.TrueKeyword ||
-    (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken &&
-      numeric(node.operand) && node.operand.text === '0');
+  const truth = (node) =>
+    node.kind === ts.SyntaxKind.TrueKeyword ||
+    (ts.isPrefixUnaryExpression(node) &&
+      node.operator === ts.SyntaxKind.ExclamationToken &&
+      numeric(node.operand) &&
+      node.operand.text === '0');
   const intrinsic = (node, path) => {
     node = unparen(node);
     for (let index = path.length - 1; index > 0; index--) {
-      if (!ts.isPropertyAccessExpression(node) || node.questionDotToken ||
-        node.name.text !== path[index]) return false;
+      if (
+        !ts.isPropertyAccessExpression(node) ||
+        node.questionDotToken ||
+        node.name.text !== path[index]
+      )
+        return false;
       node = unparen(node.expression);
     }
-    return identifier(node, path[0]) &&
-      !referenceSymbol(checker, node)?.declarations?.length;
+    return identifier(node, path[0]) && !referenceSymbol(checker, node)?.declarations?.length;
   };
-  const call = (node, callee, args) => ts.isCallExpression(unparen(node)) &&
-    !unparen(node).questionDotToken && callee(unparen(node).expression) &&
+  const call = (node, callee, args) =>
+    ts.isCallExpression(unparen(node)) &&
+    !unparen(node).questionDotToken &&
+    callee(unparen(node).expression) &&
     unparen(node).arguments.length === args.length &&
     args.every((test, index) => test(unparen(node).arguments[index]));
   const builtin = (node, path, args) => call(node, (n) => intrinsic(n, path), args);
-  const delegated = (node, role, args) => call(node, (callee) =>
-    ts.isPropertyAccessExpression(callee) && !callee.questionDotToken &&
-    ref(callee.expression, owner) && helpers.get(callee.name.text)?.role === role, args);
-  const record = (node, fields) => ts.isObjectLiteralExpression(node) &&
+  const delegated = (node, role, args) =>
+    call(
+      node,
+      (callee) =>
+        ts.isPropertyAccessExpression(callee) &&
+        !callee.questionDotToken &&
+        ref(callee.expression, owner) &&
+        helpers.get(callee.name.text)?.role === role,
+      args,
+    );
+  const record = (node, fields) =>
+    ts.isObjectLiteralExpression(node) &&
     node.properties.length === Object.keys(fields).length &&
-    node.properties.every((p) => ts.isPropertyAssignment(p) &&
-      (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
-      Object.hasOwn(fields, p.name.text) && fields[p.name.text](p.initializer)) &&
+    node.properties.every(
+      (p) =>
+        ts.isPropertyAssignment(p) &&
+        (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+        Object.hasOwn(fields, p.name.text) &&
+        fields[p.name.text](p.initializer),
+    ) &&
     new Set(node.properties.map((p) => p.name.text)).size === node.properties.length;
-  const element = (node, object, key) => ts.isElementAccessExpression(node) &&
-    !node.questionDotToken && ref(node.expression, object) && ref(node.argumentExpression, key);
-  const split = (node, operator) => ts.isBinaryExpression(unparen(node)) &&
-    unparen(node).operatorToken.kind === operator
-    ? [...split(unparen(node).left, operator), ...split(unparen(node).right, operator)]
-    : [unparen(node)];
-  const returned = (body) => !ts.isBlock(body) ? unparen(body) :
-    body.statements.length === 1 && ts.isReturnStatement(body.statements[0]) &&
-      body.statements[0].expression ? unparen(body.statements[0].expression) : undefined;
+  const element = (node, object, key) =>
+    ts.isElementAccessExpression(node) &&
+    !node.questionDotToken &&
+    ref(node.expression, object) &&
+    ref(node.argumentExpression, key);
+  const split = (node, operator) =>
+    ts.isBinaryExpression(unparen(node)) && unparen(node).operatorToken.kind === operator
+      ? [...split(unparen(node).left, operator), ...split(unparen(node).right, operator)]
+      : [unparen(node)];
+  const returned = (body) =>
+    !ts.isBlock(body)
+      ? unparen(body)
+      : body.statements.length === 1 &&
+          ts.isReturnStatement(body.statements[0]) &&
+          body.statements[0].expression
+        ? unparen(body.statements[0].expression)
+        : undefined;
   function roleFor(fn) {
-    if (fn.modifiers?.length || fn.asteriskToken || fn.name ||
-      !fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer &&
-        !p.dotDotDotToken && !p.questionToken && !p.modifiers?.length)) return;
+    if (
+      fn.modifiers?.length ||
+      fn.asteriskToken ||
+      fn.name ||
+      !fn.parameters.every(
+        (p) =>
+          ts.isIdentifier(p.name) &&
+          !p.initializer &&
+          !p.dotDotDotToken &&
+          !p.questionToken &&
+          !p.modifiers?.length,
+      )
+    )
+      return;
     const parameters = fn.parameters.map((p) => checker.getSymbolAtLocation(p.name));
-    if (parameters.some((p, index) => !p || p.declarations?.length !== 1 ||
-      p.declarations[0] !== fn.parameters[index])) return;
+    if (
+      parameters.some(
+        (p, index) =>
+          !p || p.declarations?.length !== 1 || p.declarations[0] !== fn.parameters[index],
+      )
+    )
+      return;
     const [target, fields] = parameters;
     const value = returned(fn.body);
-    if (parameters.length === 2 && value &&
-      builtin(value, ['Object', 'prototype', 'hasOwnProperty', 'call'],
-        [(n) => ref(n, target), (n) => ref(n, fields)])) return 'own-property';
+    if (
+      parameters.length === 2 &&
+      value &&
+      builtin(
+        value,
+        ['Object', 'prototype', 'hasOwnProperty', 'call'],
+        [(n) => ref(n, target), (n) => ref(n, fields)],
+      )
+    )
+      return 'own-property';
     if (parameters.length === 2 && ts.isBlock(fn.body) && fn.body.statements.length === 1) {
       const loop = fn.body.statements[0];
-      if ((ts.isForInStatement(loop) || ts.isForOfStatement(loop)) &&
-        !loop.awaitModifier && ts.isVariableDeclarationList(loop.initializer) &&
-        loop.initializer.declarations.length === 1) {
+      if (
+        (ts.isForInStatement(loop) || ts.isForOfStatement(loop)) &&
+        !loop.awaitModifier &&
+        ts.isVariableDeclarationList(loop.initializer) &&
+        loop.initializer.declarations.length === 1
+      ) {
         const declaration = loop.initializer.declarations[0];
-        const key = ts.isIdentifier(declaration.name) && !declaration.initializer &&
+        const key =
+          ts.isIdentifier(declaration.name) &&
+          !declaration.initializer &&
           checker.getSymbolAtLocation(declaration.name);
-        const statement = ts.isBlock(loop.statement) && loop.statement.statements.length === 1
-          ? loop.statement.statements[0] : loop.statement;
-        const define = (node) => builtin(node, ['Object', 'defineProperty'], [
-          (n) => ref(n, target), (n) => ref(n, key),
-          (n) => record(n, {enumerable: truth, get: (v) => element(v, fields, key)}) ||
-            record(n, {get: (v) => element(v, fields, key)}),
-        ]);
-        if (key && !parameters.includes(key) && key.declarations?.length === 1 &&
-          key.declarations[0] === declaration && ts.isExpressionStatement(statement)) {
-          if (ts.isForOfStatement(loop) &&
+        const statement =
+          ts.isBlock(loop.statement) && loop.statement.statements.length === 1
+            ? loop.statement.statements[0]
+            : loop.statement;
+        const define = (node) =>
+          builtin(
+            node,
+            ['Object', 'defineProperty'],
+            [
+              (n) => ref(n, target),
+              (n) => ref(n, key),
+              (n) =>
+                record(n, { enumerable: truth, get: (v) => element(v, fields, key) }) ||
+                record(n, { get: (v) => element(v, fields, key) }),
+            ],
+          );
+        if (
+          key &&
+          !parameters.includes(key) &&
+          key.declarations?.length === 1 &&
+          key.declarations[0] === declaration &&
+          ts.isExpressionStatement(statement)
+        ) {
+          if (
+            ts.isForOfStatement(loop) &&
             builtin(loop.expression, ['Object', 'keys'], [(n) => ref(n, fields)]) &&
-            define(statement.expression)) return 'export-getters';
+            define(statement.expression)
+          )
+            return 'export-getters';
           const terms = split(statement.expression, ts.SyntaxKind.AmpersandAmpersandToken);
-          if (ts.isForInStatement(loop) && ref(loop.expression, fields) && terms.length === 3 &&
+          if (
+            ts.isForInStatement(loop) &&
+            ref(loop.expression, fields) &&
+            terms.length === 3 &&
             delegated(terms[0], 'own-property', [(n) => ref(n, fields), (n) => ref(n, key)]) &&
             ts.isPrefixUnaryExpression(terms[1]) &&
             terms[1].operator === ts.SyntaxKind.ExclamationToken &&
-            delegated(terms[1].operand, 'own-property', [(n) => ref(n, target), (n) => ref(n, key)]) &&
-            define(terms[2])) return 'export-getters';
+            delegated(terms[1].operand, 'own-property', [
+              (n) => ref(n, target),
+              (n) => ref(n, key),
+            ]) &&
+            define(terms[2])
+          )
+            return 'export-getters';
         }
       }
     }
-    if (parameters.length === 1 && ts.isBlock(fn.body) && fn.body.statements.length === 2 &&
+    if (
+      parameters.length === 1 &&
+      ts.isBlock(fn.body) &&
+      fn.body.statements.length === 2 &&
       ts.isVariableStatement(fn.body.statements[0]) &&
       fn.body.statements[0].declarationList.declarations.length === 1 &&
-      ts.isReturnStatement(fn.body.statements[1]) && fn.body.statements[1].expression) {
+      ts.isReturnStatement(fn.body.statements[1]) &&
+      fn.body.statements[1].expression
+    ) {
       const declaration = fn.body.statements[0].declarationList.declarations[0];
-      const local = ts.isIdentifier(declaration.name) &&
-        checker.getSymbolAtLocation(declaration.name);
+      const local =
+        ts.isIdentifier(declaration.name) && checker.getSymbolAtLocation(declaration.name);
       const choice = declaration.initializer;
-      const leaf = (node, name) => ts.isArrowFunction(node) && !node.modifiers?.length &&
+      const leaf = (node, name) =>
+        ts.isArrowFunction(node) &&
+        !node.modifiers?.length &&
         node.parameters.length === 0 &&
         (name ? member(node.body, target, name) : ref(node.body, target));
       const terms = split(fn.body.statements[1].expression, ts.SyntaxKind.CommaToken);
-      if (local && local !== target && local.declarations?.length === 1 &&
-        local.declarations[0] === declaration && choice && ts.isConditionalExpression(choice) &&
+      if (
+        local &&
+        local !== target &&
+        local.declarations?.length === 1 &&
+        local.declarations[0] === declaration &&
+        choice &&
+        ts.isConditionalExpression(choice) &&
         ts.isBinaryExpression(choice.condition) &&
         choice.condition.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
-        ref(choice.condition.left, target) && member(choice.condition.right, target, '__esModule') &&
-        leaf(choice.whenTrue, 'default') && leaf(choice.whenFalse) && terms.length === 2 &&
+        ref(choice.condition.left, target) &&
+        member(choice.condition.right, target, '__esModule') &&
+        leaf(choice.whenTrue, 'default') &&
+        leaf(choice.whenFalse) &&
+        terms.length === 2 &&
         delegated(terms[0], 'export-getters', [
-          (n) => ref(n, local), (n) => record(n, {a: (v) => ref(v, local)}),
-        ]) && ref(terms[1], local)) return 'default-interop';
+          (n) => ref(n, local),
+          (n) => record(n, { a: (v) => ref(v, local) }),
+        ]) &&
+        ref(terms[1], local)
+      )
+        return 'default-interop';
     }
     if (parameters.length === 1 && value) {
       const terms = split(value, ts.SyntaxKind.CommaToken);
       const empty = (node) => ts.isArrayLiteralExpression(node) && node.elements.length === 0;
-      const set = (node, name) => assignment(node) && member(node.left, target, name) &&
-        empty(node.right);
-      if (terms.length === 3 && set(terms[0], 'paths') &&
+      const set = (node, name) =>
+        assignment(node) && member(node.left, target, name) && empty(node.right);
+      if (
+        terms.length === 3 &&
+        set(terms[0], 'paths') &&
         ts.isBinaryExpression(terms[1]) &&
         terms[1].operatorToken.kind === ts.SyntaxKind.BarBarToken &&
-        member(terms[1].left, target, 'children') && set(unparen(terms[1].right), 'children') &&
-        ref(terms[2], target)) return 'module-metadata';
+        member(terms[1].left, target, 'children') &&
+        set(unparen(terms[1].right), 'children') &&
+        ref(terms[2], target)
+      )
+        return 'module-metadata';
     }
-    if (parameters.length === 1 && ts.isBlock(fn.body) &&
-      fn.body.statements.every(ts.isExpressionStatement)) {
-      const terms = fn.body.statements.flatMap((s) => split(s.expression, ts.SyntaxKind.CommaToken));
-      const marker = (node, key, test) => builtin(node, ['Object', 'defineProperty'], [
-        (n) => ref(n, target), key, (n) => record(n, {value: test}),
-      ]);
-      const guard = terms.length === 2 &&
-        split(terms[0], ts.SyntaxKind.AmpersandAmpersandToken);
-      if (guard?.length === 3 && ts.isBinaryExpression(guard[0]) &&
+    if (
+      parameters.length === 1 &&
+      ts.isBlock(fn.body) &&
+      fn.body.statements.every(ts.isExpressionStatement)
+    ) {
+      const terms = fn.body.statements.flatMap((s) =>
+        split(s.expression, ts.SyntaxKind.CommaToken),
+      );
+      const marker = (node, key, test) =>
+        builtin(
+          node,
+          ['Object', 'defineProperty'],
+          [(n) => ref(n, target), key, (n) => record(n, { value: test })],
+        );
+      const guard = terms.length === 2 && split(terms[0], ts.SyntaxKind.AmpersandAmpersandToken);
+      if (
+        guard?.length === 3 &&
+        ts.isBinaryExpression(guard[0]) &&
         guard[0].operatorToken.kind === ts.SyntaxKind.GreaterThanToken &&
-        ts.isStringLiteral(guard[0].left) && guard[0].left.text === 'u' &&
+        ts.isStringLiteral(guard[0].left) &&
+        guard[0].left.text === 'u' &&
         ts.isTypeOfExpression(guard[0].right) &&
         intrinsic(guard[0].right.expression, ['Symbol']) &&
         intrinsic(guard[1], ['Symbol', 'toStringTag']) &&
-        marker(guard[2], (n) => intrinsic(n, ['Symbol', 'toStringTag']),
-          (n) => ts.isStringLiteral(n) && n.text === 'Module') &&
-        marker(terms[1], (n) => ts.isStringLiteral(n) && n.text === '__esModule', truth))
+        marker(
+          guard[2],
+          (n) => intrinsic(n, ['Symbol', 'toStringTag']),
+          (n) => ts.isStringLiteral(n) && n.text === 'Module',
+        ) &&
+        marker(terms[1], (n) => ts.isStringLiteral(n) && n.text === '__esModule', truth)
+      )
         return 'module-marker';
     }
   }
   let changed;
   do {
     changed = false;
-    for (const {left, right} of definitions) {
+    for (const { left, right } of definitions) {
       if (helpers.has(left.name.text)) continue;
       const role = roleFor(right);
       if (role) {
-        helpers.set(left.name.text, {role, arity: right.parameters.length});
+        helpers.set(left.name.text, { role, arity: right.parameters.length });
         changed = true;
       }
     }
@@ -1198,8 +1342,10 @@ function runtimeHelpers(runtime) {
 function moduleDependencies(entry, runtime) {
   return atStage('dependency-binding', () => {
     const parameter = entry.node.parameters[2];
-    for (const node of visit(entry.node.body, (n) => dynamicScope(n) ||
-      (identifier(n, 'arguments') && !inertPropertyName(n)))) {
+    for (const node of visit(
+      entry.node.body,
+      (n) => dynamicScope(n) || (identifier(n, 'arguments') && !inertPropertyName(n)),
+    )) {
       if (!ts.isIdentifier(node)) unsupported();
       let owner = node.parent;
       while (owner !== entry.node && (!ts.isFunctionLike(owner) || ts.isArrowFunction(owner)))
@@ -1207,8 +1353,13 @@ function moduleDependencies(entry, runtime) {
       if (owner === entry.node && !ts.isArrowFunction(owner)) unsupported();
     }
     if (!parameter) return { ids: [], captured: [], shadowed: [] };
-    if (!ts.isIdentifier(parameter.name) || parameter.initializer ||
-      parameter.dotDotDotToken || parameter.questionToken || parameter.modifiers?.length)
+    if (
+      !ts.isIdentifier(parameter.name) ||
+      parameter.initializer ||
+      parameter.dotDotDotToken ||
+      parameter.questionToken ||
+      parameter.modifiers?.length
+    )
       unsupported();
     const checker = bindingChecker(entry.ast);
     const binding = checker.getSymbolAtLocation(parameter.name);
@@ -1218,13 +1369,18 @@ function moduleDependencies(entry, runtime) {
     const capturedCalls = [];
     const shadowed = [];
     const helpers = runtimeHelpers(runtime);
-    for (const reference of visit(entry.node.body, (node) =>
-      ts.isIdentifier(node) && node.text === parameter.name.text && valueIdentifier(node))) {
+    for (const reference of visit(
+      entry.node.body,
+      (node) => ts.isIdentifier(node) && node.text === parameter.name.text && valueIdentifier(node),
+    )) {
       const symbol = referenceSymbol(checker, reference);
       if (!symbol) unsupported();
       let expression = reference;
-      while (ts.isParenthesizedExpression(expression.parent) &&
-        expression.parent.expression === expression) expression = expression.parent;
+      while (
+        ts.isParenthesizedExpression(expression.parent) &&
+        expression.parent.expression === expression
+      )
+        expression = expression.parent;
       const parent = expression.parent;
       if (ts.isCallExpression(parent) && parent.expression === expression) {
         const captured = symbol === binding;
@@ -1244,12 +1400,17 @@ function moduleDependencies(entry, runtime) {
         continue;
       }
       if (symbol !== binding) continue;
-      if (ts.isPropertyAccessExpression(parent) && parent.expression === expression &&
-        !parent.questionDotToken && helpers.has(parent.name.text) &&
-        ts.isCallExpression(parent.parent) && parent.parent.expression === parent &&
+      if (
+        ts.isPropertyAccessExpression(parent) &&
+        parent.expression === expression &&
+        !parent.questionDotToken &&
+        helpers.has(parent.name.text) &&
+        ts.isCallExpression(parent.parent) &&
+        parent.parent.expression === parent &&
         !parent.parent.questionDotToken &&
         parent.parent.arguments.length === helpers.get(parent.name.text).arity &&
-        !parent.parent.arguments.some(ts.isSpreadElement))
+        !parent.parent.arguments.some(ts.isSpreadElement)
+      )
         continue;
       unsupported();
     }
@@ -1276,20 +1437,36 @@ function resolverWitness(tables, runtime) {
           declaration ??= parent.parameters.find((p) => identifier(p.name, parameter.name.text));
         }
         if (!nested && call.arguments.length === 1 && numeric(call.arguments[0])) captured ??= call;
-        if (declaration && call.arguments.length === 0)
-          shadowed ??= { call, declaration };
+        if (declaration && call.arguments.length === 0) shadowed ??= { call, declaration };
       }
       if (captured && shadowed) witnesses.push({ entry, captured, shadowed });
     }
-    if (!witnesses.length) unsupported();
-    const entry = executableOriginal(witnesses.map((w) => w.entry), runtime);
-    factoryOwner(entry, runtime);
+    atStage('witness-population', () => {
+      if (!witnesses.length) unsupported();
+    });
+    const entry = atStage('witness-owner', () => {
+      const selected = executableOriginal(
+        witnesses.map((w) => w.entry),
+        runtime,
+      );
+      factoryOwner(selected, runtime);
+      return selected;
+    });
     const witness = witnesses.find((w) => w.entry === entry);
     const dependencies = moduleDependencies(entry, runtime);
-    if (!dependencies.ids.length || !dependencies.captured.includes(witness.captured) ||
-      !dependencies.shadowed.some((s) => s.call === witness.shadowed.call &&
-        s.declarations.includes(witness.shadowed.declaration)))
-      unsupported();
+    atStage('witness-captured', () => {
+      if (!dependencies.ids.length || !dependencies.captured.includes(witness.captured))
+        unsupported();
+    });
+    atStage('witness-shadowed', () => {
+      if (
+        !dependencies.shadowed.some(
+          (s) =>
+            s.call === witness.shadowed.call && s.declarations.includes(witness.shadowed.declaration),
+        )
+      )
+        unsupported();
+    });
     const text = entry.file.bytes.toString('utf8');
     return {
       v: 1,
@@ -1455,21 +1632,29 @@ function privateBinding(runtime, tables) {
     chosen.set(entry.file.path, wrapper);
     closure.set(id, entry);
     const checker = bindingChecker(entry.ast);
-    const nativeReferences = visit(entry.node.body, (n) => identifier(n, 'require') &&
-      valueIdentifier(n) && !referenceSymbol(checker, n)?.declarations?.length);
-    if (
-      nativeReferences.length &&
-      nativeIdentity(entry.node) === undefined
-    )
+    const nativeReferences = visit(
+      entry.node.body,
+      (n) =>
+        identifier(n, 'require') &&
+        valueIdentifier(n) &&
+        !referenceSymbol(checker, n)?.declarations?.length,
+    );
+    if (nativeReferences.length && nativeIdentity(entry.node) === undefined)
       return atStage('native-identity', unsupported);
     const dependencies = moduleDependencies(entry, runtime);
     for (const dependency of dependencies.ids) include(dependency);
     for (const call of visit(entry.node.body, ts.isCallExpression)) {
-      if (identifier(call.expression, 'require') &&
-        !referenceSymbol(checker, call.expression)?.declarations?.length) {
+      if (
+        identifier(call.expression, 'require') &&
+        !referenceSymbol(checker, call.expression)?.declarations?.length
+      ) {
         atStage('dependency-native', () => {
-          if (call.arguments.length !== 1 || !ts.isStringLiteral(call.arguments[0]) ||
-            !natives.has(call.arguments[0].text)) unsupported();
+          if (
+            call.arguments.length !== 1 ||
+            !ts.isStringLiteral(call.arguments[0]) ||
+            !natives.has(call.arguments[0].text)
+          )
+            unsupported();
         });
         if (nativeIdentity(entry.node) !== call.arguments[0].text)
           return atStage('native-identity', unsupported);
@@ -1664,9 +1849,12 @@ export function bootstrapOnly(build, root = repository) {
     backend: 'not_applicable',
   };
   const proof = line(witness);
-  if (proof.length > limits.line || line(compatibility).length > limits.line ||
+  if (
+    proof.length > limits.line ||
+    line(compatibility).length > limits.line ||
     metadataBytes(root) + proof.length + line(compatibility).length > limits.metadata ||
-    writeSync(1, proof) !== proof.length)
+    writeSync(1, proof) !== proof.length
+  )
     fail('capture_failed');
   return compatibility;
 }

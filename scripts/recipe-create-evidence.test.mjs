@@ -1248,17 +1248,27 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       .map((text) => JSON.parse(text))
       .find((record) => record.event === 'recipe_create_probe_refusal');
 
-  const modelExportHelper = 'dispatch.d=(target,fields)=>{for(const key of Object.keys(fields))Object.defineProperty(target,key,{get:fields[key]})};';
+  const modelExportHelper =
+    'dispatch.d=(target,fields)=>{for(const key of Object.keys(fields))Object.defineProperty(target,key,{get:fields[key]})};';
   function dependencyFixture(extra = '', loader = 'r', runtimeExtra = '') {
     const root = fixture();
     const runtime = runtimeModel.replace(
       'dispatch.m = table;',
       'dispatch.m = table;' + modelExportHelper,
     );
-    put(root, '.next/server/webpack-runtime.js', typeof runtimeExtra === 'function'
-      ? runtimeExtra(runtime)
-      : runtime.replace('module.exports = dispatch;', runtimeExtra + 'module.exports = dispatch;'));
-    put(root, '.next/server/chunks/1.js',
+    put(
+      root,
+      '.next/server/webpack-runtime.js',
+      typeof runtimeExtra === 'function'
+        ? runtimeExtra(runtime)
+        : runtime.replace(
+            'module.exports = dispatch;',
+            runtimeExtra + 'module.exports = dispatch;',
+          ),
+    );
+    put(
+      root,
+      '.next/server/chunks/1.js',
       `"use strict";exports.id=1;exports.ids=[1];exports.modules={1:(m,e,${loader})=>{
         const markers=["recipe_create_ci_phase","recipe_create_ci_capture","__heirloomCreateCiV2"];
         const dependency=${loader}(2);
@@ -1271,7 +1281,8 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
           return operation();
         }
         ${loader}.d(e,{observe:()=>observe});
-      },2:(m)=>{m.exports=2;},3:(m)=>{m.exports=3;}};`);
+      },2:(m)=>{m.exports=2;},3:(m)=>{m.exports=3;}};`,
+    );
     return root;
   }
 
@@ -1323,22 +1334,28 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     ['r.C({});', 'dependency-binding'],
     ['r.X(0,[],()=>{});', 'dependency-binding'],
     ['((eval))("r=()=>({})");', 'dependency-binding'],
-  ])('refuses dynamic or unprovable real require without executing its payload: %s', (body, stage) => {
-    let failure;
-    try {
-      resolveBinding(scanBuild(dependencyFixture(body)));
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure?.code).toBe('unsupported');
-    expect(refusalRecord(failure)).toMatchObject({ stage, reason: 'shape_refused' });
-  });
+  ])(
+    'refuses dynamic or unprovable real require without executing its payload: %s',
+    (body, stage) => {
+      let failure;
+      try {
+        resolveBinding(scanBuild(dependencyFixture(body)));
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure?.code).toBe('unsupported');
+      expect(refusalRecord(failure)).toMatchObject({ stage, reason: 'shape_refused' });
+    },
+  );
 
   it('refuses an unprovable implicit loader argument when a dependency has no explicit loader parameter', () => {
     const root = dependencyFixture();
     const path = join(root, '.next/server/chunks/1.js');
     const original = readFileSync(path, 'utf8');
-    const changed = original.replace('2:(m)=>{m.exports=2;}', '2:function(m){m.exports=arguments[2](3);}');
+    const changed = original.replace(
+      '2:(m)=>{m.exports=2;}',
+      '2:function(m){m.exports=arguments[2](3);}',
+    );
     expect(changed).not.toBe(original);
     put(root, '.next/server/chunks/1.js', changed);
     let failure;
@@ -1348,17 +1365,29 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       failure = error;
     }
     expect(failure?.code).toBe('unsupported');
-    expect(refusalRecord(failure)).toMatchObject({stage: 'dependency-binding', reason: 'shape_refused'});
+    expect(refusalRecord(failure)).toMatchObject({
+      stage: 'dependency-binding',
+      reason: 'shape_refused',
+    });
   });
 
-  const helperRoles = (runtime, poison = false) => runtime
-    .replace(modelExportHelper, `dispatch.d=(target,fields)=>{
+  const helperRoles = (runtime, poison = false) =>
+    runtime
+      .replace(
+        modelExportHelper,
+        `dispatch.d=(target,fields)=>{
       for(var key in fields)dispatch.o(fields,key)&&!dispatch.o(target,key)&&
-      Object.defineProperty(target,key,{enumerable:!0,get:fields[key]});};`)
-    .replace('dispatch.n = prototype;', `dispatch.n=value=>{
+      Object.defineProperty(target,key,{enumerable:!0,get:fields[key]});};`,
+      )
+      .replace(
+        'dispatch.n = prototype;',
+        `dispatch.n=value=>{
       var selected=value&&value.__esModule?()=>value.default:()=>value;
-      return dispatch.d(selected,{a:selected}),selected;};`)
-    .replace('module.exports = dispatch;', `
+      return dispatch.d(selected,{a:selected}),selected;};`,
+      )
+      .replace(
+        'module.exports = dispatch;',
+        `
     dispatch.o=(left,key)=>${poison ? 'dispatch.e(left)' : 'Object.prototype.hasOwnProperty.call(left,key)'};
     dispatch.r=target=>{
       "u">typeof Symbol&&Symbol.toStringTag&&Object.defineProperty(target,Symbol.toStringTag,{value:"Module"}),
@@ -1366,29 +1395,40 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     };
     dispatch.nmd=record=>(record.paths=[],record.children||(record.children=[]),record);
     ${poison ? 'dispatch.e=id=>dispatch.f.require(id,[]);' : ''}
-    module.exports = dispatch;`);
+    module.exports = dispatch;`,
+      );
   const indirectLoading = 'dispatch.e=id=>dispatch.f.require(id,[]);';
 
   it('proves original intrinsic, export, interop and module-data bodies rather than trusting their slot names', () => {
-    const root = dependencyFixture(`
+    const root = dependencyFixture(
+      `
       r.n({__esModule:true,default:3});
       r.o(e,"model");
       r.r(e);
       r.nmd(m);
-    `, 'r', helperRoles);
+    `,
+      'r',
+      helperRoles,
+    );
     const build = scanBuild(root);
     const binding = resolveBinding(build);
     expect(binding.closure).toEqual(['1', '2']);
-    expect(instantiate(build, binding, undefined, root).observer({}, () => 'closed-model')).toBe('closed-model');
+    expect(instantiate(build, binding, undefined, root).observer({}, () => 'closed-model')).toBe(
+      'closed-model',
+    );
   });
 
   it.each([
     ['r.e(unknownChunk);', indirectLoading],
     ['r.u(unknownChunk);', indirectLoading + 'dispatch.u=id=>dispatch.e(id);'],
-    ['r.u(e,{});', 'dispatch.u=(target,fields)=>{var relay=dispatch.d;return relay(target,fields)};'],
+    [
+      'r.u(e,{});',
+      'dispatch.u=(target,fields)=>{var relay=dispatch.d;return relay(target,fields)};',
+    ],
     ['void 0;', (runtime) => helperRoles(runtime, true)],
     ['r.o(e);', helperRoles],
-  ])('refuses indirect, aliased, transitive or wrong-arity selected helpers before execution: %s',
+  ])(
+    'refuses indirect, aliased, transitive or wrong-arity selected helpers before execution: %s',
     (body, definitions) => {
       let failure;
       try {
@@ -1401,7 +1441,8 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
         stage: 'dependency-binding',
         reason: 'shape_refused',
       });
-    });
+    },
+  );
 
   it('kills the old absence heuristic at the named indirect-loading refusal without invoking a helper or factory', () => {
     const root = dependencyFixture('r.e(unknownChunk);', 'r', indirectLoading);
@@ -1428,10 +1469,15 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       }
       return helpers;
     }\n`;
-    const mutant = (source.slice(0, begin) + old + source.slice(end))
-      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    const mutant = (source.slice(0, begin) + old + source.slice(end)).replace(
+      "'./recipe-create-evidence.mjs'",
+      JSON.stringify(pathToFileURL(script).href),
+    );
     put(root, 'old-helper-absence.mjs', mutant);
-    put(root, 'closed-helper-control.mjs', `
+    put(
+      root,
+      'closed-helper-control.mjs',
+      `
       import assert from 'node:assert/strict';
       import {scanBuild} from ${JSON.stringify(pathToFileURL(script).href)};
       const {resolveBinding,refusalRecord}=await import(process.argv[2]);
@@ -1439,24 +1485,30 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
         error=>error.code==='unsupported'&&refusalRecord(error).stage==='dependency-binding',
         'closed-helper-role-refuses-indirect-loading');
       console.log('closed-helper-role-refuses-indirect-loading:passed');
-    `);
+    `,
+    );
     const driver = join(root, 'closed-helper-control.mjs');
     const positive = execute(driver, [pathToFileURL(compiled).href, root]);
     expect(positive.status, positive.stderr).toBe(0);
     expect(positive.stdout).toContain('closed-helper-role-refuses-indirect-loading:passed');
-    const negative = execute(driver, [pathToFileURL(join(root, 'old-helper-absence.mjs')).href, root]);
+    const negative = execute(driver, [
+      pathToFileURL(join(root, 'old-helper-absence.mjs')).href,
+      root,
+    ]);
     expect(negative.status).toBe(1);
     expect(negative.stderr).toContain('closed-helper-role-refuses-indirect-loading');
     expect(negative.stderr).toContain('Missing expected exception');
-    console.info(JSON.stringify({
-      event: 'recipe_create_helper_role_control',
-      scope: 'independently_constructed_model',
-      assertion: 'closed-helper-role-refuses-indirect-loading',
-      intact: 'passed',
-      oldAbsenceHeuristic: 'named_assertion_rejected',
-      factoriesExecuted: 0,
-      productionBundleCredit: false,
-    }));
+    console.info(
+      JSON.stringify({
+        event: 'recipe_create_helper_role_control',
+        scope: 'independently_constructed_model',
+        assertion: 'closed-helper-role-refuses-indirect-loading',
+        intact: 'passed',
+        oldAbsenceHeuristic: 'named_assertion_rejected',
+        factoriesExecuted: 0,
+        productionBundleCredit: false,
+      }),
+    );
   }, 30_000);
 
   it('kills the old text-only collector at the named lexical dependency assertion', () => {
@@ -1464,10 +1516,14 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     const source = readFileSync(compiled, 'utf8');
     const anchor = 'const captured = symbol === binding;';
     expect(source.split(anchor)).toHaveLength(2);
-    const mutant = source.replace(anchor, 'const captured = reference.text === parameter.name.text;')
+    const mutant = source
+      .replace(anchor, 'const captured = reference.text === parameter.name.text;')
       .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
     put(root, 'old-text-only-require.mjs', mutant);
-    put(root, 'lexical-require-control.mjs', `
+    put(
+      root,
+      'lexical-require-control.mjs',
+      `
       import assert from 'node:assert/strict';
       import {scanBuild} from ${JSON.stringify(pathToFileURL(script).href)};
       const {resolveBinding,refusalRecord}=await import(process.argv[2]);
@@ -1478,25 +1534,31 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
         'webpack-require-uses-original-parameter-declaration');
       assert.deepEqual(binding.closure,['1','2']);
       console.log('webpack-require-uses-original-parameter-declaration:passed');
-    `);
+    `,
+    );
     const driver = join(root, 'lexical-require-control.mjs');
     const positive = execute(driver, [pathToFileURL(compiled).href, root]);
     expect(positive.status, positive.stderr).toBe(0);
     expect(positive.stdout).toContain('webpack-require-uses-original-parameter-declaration:passed');
-    const negative = execute(driver, [pathToFileURL(join(root, 'old-text-only-require.mjs')).href, root]);
+    const negative = execute(driver, [
+      pathToFileURL(join(root, 'old-text-only-require.mjs')).href,
+      root,
+    ]);
     expect(negative.status).toBe(1);
     expect(negative.stderr).toContain('webpack-require-uses-original-parameter-declaration');
     expect(negative.stderr).toContain('"stage":"dependency-arity"');
     expect(negative.stderr).toContain('"reason":"shape_refused"');
-    console.info(JSON.stringify({
-      event: 'recipe_create_lexical_dependency_control',
-      scope: 'independently_constructed_model',
-      assertion: 'webpack-require-uses-original-parameter-declaration',
-      intact: 'passed',
-      oldTextOnly: 'named_assertion_rejected',
-      factoriesExecuted: 0,
-      productionBundleCredit: false,
-    }));
+    console.info(
+      JSON.stringify({
+        event: 'recipe_create_lexical_dependency_control',
+        scope: 'independently_constructed_model',
+        assertion: 'webpack-require-uses-original-parameter-declaration',
+        intact: 'passed',
+        oldTextOnly: 'named_assertion_rejected',
+        factoriesExecuted: 0,
+        productionBundleCredit: false,
+      }),
+    );
   }, 30_000);
 
   it('refuses require bindings, aliases and mutations throughout a native provider envelope', () => {
@@ -1895,7 +1957,9 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       const record = {
         malformed: 'Buffer.from("{broken\\n")',
         duplicate: 'Buffer.concat([line(refusalRecord(error)),line(refusalRecord(error))])',
+        extra: 'line({...refusalRecord(error),unexpected:"RAW_CHILD_CAUSE_CANARY"})',
         unknown: 'line({...refusalRecord(error),stage:"unknown"})',
+        'unknown-reason': 'line({...refusalRecord(error),reason:"unknown"})',
         'duplicate-key':
           'Buffer.from(\'{"v":1,"event":"recipe_create_probe_refusal","stage":"operation","stage":"operation","reason":"unexpected_error"}\\n\')',
       }[corrupt];
@@ -1933,7 +1997,15 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     30_000,
   );
 
-  it.each(['malformed', 'duplicate', 'unknown', 'duplicate-key', 'oversized'])(
+  it.each([
+    'malformed',
+    'duplicate',
+    'extra',
+    'unknown',
+    'unknown-reason',
+    'duplicate-key',
+    'oversized',
+  ])(
     'refuses a %s child diagnostic at the parent boundary without forwarding its bytes',
     (corrupt) => {
       const result = childFaultModel('runtime-bootstrap', corrupt);
@@ -2041,7 +2113,8 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
 
   it('runs the shared bootstrap-only canary through real absent-source CLI dispatch without a factory invocation', () => {
     const root = fixture();
-    const factory = '(m,e,r)=>{const dependency=r(2);function lazy(a,b,r){return{get:()=>r()}}throw new Error("factory-must-not-run")}';
+    const factory =
+      '(m,e,r)=>{const dependency=r(2);function lazy(a,b,r){return{get:()=>r()}}throw new Error("factory-must-not-run")}';
     put(
       root,
       '.next/server/chunks/1.js',
@@ -2052,36 +2125,61 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       '(m)=>{m.exports=require("node:fs")}',
     ]);
     expect(execute(script, ['prepare', root]).status).toBe(0);
+    const tablePath = join(root, '.next/server/chunks/1.js');
+    const runtimePath = join(root, '.next/server/webpack-runtime.js');
+    const tableBytes = readFileSync(tablePath);
+    const runtimeBytes = readFileSync(runtimePath);
     const result = execute(compiled, [root]);
     expect(result.status, result.stderr).toBe(0);
-    const record = result.stdout
-      .split('\n')
-      .filter((text) => text.startsWith('{'))
-      .map((text) => JSON.parse(text))
-      .find((value) => value.event === 'recipe_create_bootstrap_compatibility');
-    expect(record).toMatchObject({
-      state: 'compatible',
-      scope: 'bootstrap_only',
-      registrations: 1,
-      nativeCohorts: 1,
-      factoriesExecuted: 0,
-      backend: 'not_applicable',
-    });
-    const witness = result.stdout.split('\n').filter((text) => text.startsWith('{'))
-      .map((text) => JSON.parse(text))
-      .find((value) => value.event === 'recipe_create_binding_compatibility');
-    expect(witness).toMatchObject({
+    const witness = {
+      v: 1,
+      event: 'recipe_create_binding_compatibility',
       state: 'compatible',
       scope: 'ast_only',
-      owner: digest(readFileSync(join(root, '.next/server/chunks/1.js'))),
+      owner: digest(tableBytes),
       factory: digest(Buffer.from(factory)),
       population: 1,
       captured: 1,
       shadowed: 1,
       factoriesExecuted: 0,
       backend: 'not_applicable',
-    });
-    expect(result.stdout).toContain('feature_absent compiled_not_applicable');
+    };
+    const bootstrap = {
+      v: 1,
+      event: 'recipe_create_bootstrap_compatibility',
+      state: 'compatible',
+      scope: 'bootstrap_only',
+      runtime: digest(runtimeBytes),
+      table: digest(tableBytes),
+      registrations: 1,
+      nativeCohorts: 1,
+      factoriesExecuted: 0,
+      backend: 'not_applicable',
+    };
+    const rows = [
+      JSON.stringify(witness),
+      JSON.stringify(bootstrap),
+      'feature_absent compiled_not_applicable',
+    ];
+    const transcript = (lines) => lines.join('\n') + '\n';
+    const assertContract = (actual) =>
+      expect(actual, 'closed-ordered-original-input-cli-transcript').toBe(transcript(rows));
+    assertContract(result.stdout);
+    expect(readFileSync(tablePath)).toEqual(tableBytes);
+    expect(readFileSync(runtimePath)).toEqual(runtimeBytes);
+    for (const wrong of [
+      rows.slice(1),
+      [rows[0], rows[0], rows[1], rows[2]],
+      [rows[1], rows[0], rows[2]],
+      [rows[0], rows[1], '{"event":"unknown"}', rows[2]],
+      [JSON.stringify({ ...witness, unexpected: true }), rows[1], rows[2]],
+      [JSON.stringify({ ...witness, owner: '0'.repeat(64) }), rows[1], rows[2]],
+      [rows[0], JSON.stringify({ ...bootstrap, factoriesExecuted: 1 }), rows[2]],
+      [rows[0], rows[1], rows[2] + ' unexpected'],
+    ])
+      expect(() => assertContract(transcript(wrong))).toThrow(
+        'closed-ordered-original-input-cli-transcript',
+      );
   }, 30_000);
 
   it('reports known-bad bootstrap and native-cohort stages through the same absent-source CLI', () => {
@@ -2129,15 +2227,104 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
 
   it('refuses an absent AST witness through real CLI dispatch rather than reporting vacuous compatibility', () => {
     const root = fixture();
-    put(root, '.next/server/chunks/1.js',
-      '"use strict";exports.id=1;exports.ids=[1];exports.modules={1:()=>{throw new Error("never-execute")}};');
+    put(
+      root,
+      '.next/server/chunks/1.js',
+      '"use strict";exports.id=1;exports.ids=[1];exports.modules={1:()=>{throw new Error("never-execute")}};',
+    );
     expect(execute(script, ['prepare', root]).status).toBe(0);
     const result = execute(compiled, [root]);
     expectRefusal(result, 'unsupported');
-    expect(diagnostic(result)).toMatchObject({ stage: 'binding-witness', reason: 'shape_refused' });
-    expect(result.stdout).not.toContain('recipe_create_binding_compatibility');
-    expect(result.stdout).not.toContain('recipe_create_bootstrap_compatibility');
+    const cause = {
+      v: 1,
+      event: 'recipe_create_probe_refusal',
+      stage: 'witness-population',
+      reason: 'shape_refused',
+    };
+    expect(diagnostic(result)).toEqual(cause);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe(JSON.stringify(cause) + '\nrecipe-create-evidence:unsupported\n');
   }, 30_000);
+
+  it('reports an ineligible witness owner through real CLI dispatch without selecting its data-only startup', () => {
+    const root = fixture();
+    put(
+      root,
+      '.next/server/chunks/1.js',
+      '"use strict";exports.id=1;exports.ids=[1];exports.modules={1:()=>{throw new Error("never-execute")}};',
+    );
+    nativeOwner(root);
+    nativeCandidates(root, ['(m)=>{m.exports=require("node:fs")}']);
+    expect(execute(script, ['prepare', root]).status).toBe(0);
+    const result = execute(compiled, [root]);
+    expectRefusal(result, 'unsupported');
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe(
+      JSON.stringify({
+        v: 1,
+        event: 'recipe_create_probe_refusal',
+        stage: 'witness-owner',
+        reason: 'shape_refused',
+      }) + '\nrecipe-create-evidence:unsupported\n',
+    );
+  }, 30_000);
+
+  const shadowCallback = 'function lazy(a,b,r){return{get:()=>r()}}';
+  it.each([
+    ['witness-captured', `{const r=()=>{};r(2)}${shadowCallback}`],
+    [
+      'witness-shadowed',
+      'const dependency=r(2);function lazy(a,b,r){{let r=()=>{};return()=>r()}}',
+    ],
+    ['dependency-binding', `const dependency=r(2);${shadowCallback}const escaped=r;`],
+    ['dependency-arity', `const dependency=r(2);${shadowCallback}r();`],
+    ['dependency-id', `const dependency=r(2);${shadowCallback}r(unknownInput);`],
+  ])(
+    'retains the first fixed %s cause through real CLI without invoking a factory or startup',
+    (stage, definition) => {
+      const root = fixture();
+      put(
+        root,
+        '.next/server/chunks/1.js',
+        `"use strict";exports.id=1;exports.ids=[1];exports.modules={
+          1:(m,e,r)=>{${definition}throw new Error("factory-must-not-run")},
+          2:()=>{throw new Error("dependency-must-not-run")}};`,
+      );
+      expect(execute(script, ['prepare', root]).status).toBe(0);
+      const result = execute(compiled, [root]);
+      const assertCause = (output) => {
+        expectRefusal(output, 'unsupported');
+        expect(output.stdout).toBe('');
+        expect(output.stderr, 'witness-refusal-keeps-private-stage').toBe(
+          JSON.stringify({
+            v: 1,
+            event: 'recipe_create_probe_refusal',
+            stage,
+            reason: 'shape_refused',
+          }) + '\nrecipe-create-evidence:unsupported\n',
+        );
+      };
+      assertCause(result);
+      if (stage === 'witness-shadowed') {
+        const source = readFileSync(compiled, 'utf8');
+        const anchor = "atStage('witness-shadowed',";
+        expect(source.split(anchor)).toHaveLength(2);
+        const mutant = source
+          .replace(anchor, "atStage('binding-witness',")
+          .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+        put(root, 'old-generic-witness-stage.mjs', mutant);
+        const wrong = execute(join(root, 'old-generic-witness-stage.mjs'), [root]);
+        expect(diagnostic(wrong)).toEqual({
+          v: 1,
+          event: 'recipe_create_probe_refusal',
+          stage: 'binding-witness',
+          reason: 'shape_refused',
+        });
+        expect(() => assertCause(wrong)).toThrow('witness-refusal-keeps-private-stage');
+      }
+    },
+    30_000,
+  );
 
   it('kills the old raw-signature comparison at the named strict/plain native-cohort assertion', () => {
     const root = fixture();
