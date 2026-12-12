@@ -1204,20 +1204,24 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
   }
   function nativeOwner(
     root,
-    setup = '',
-    tail = 'var started=r(r.s=999);module.exports=started;',
-    cBefore = true,
+    {
+      setup = '',
+      tail = 'var started=r(r.s=999);module.exports=started;',
+      cBefore = true,
+      startup = '()=>{}',
+      name = 'role-owner.js',
+    } = {},
   ) {
     const ts = require('typescript');
     const text =
       `(()=>{${setup}var t={};t.id=90;t.ids=[90];` +
-      't.modules={7:(m)=>{m.exports=require("node:fs")}};' +
+      `t.modules={7:(m)=>{m.exports=require("node:fs")},999:${startup}};` +
       `var r=require("./webpack-runtime.js");${cBefore ? 'r.C(t);' : ''}${tail}})();`;
-    put(root, '.next/server/role-owner.js', text);
+    put(root, `.next/server/${name}`, text);
     const bytes = Buffer.from(text);
     const file = {
-      path: join(root, '.next/server/role-owner.js'),
-      relative: 'server/role-owner.js',
+      path: join(root, '.next/server', name),
+      relative: `server/${name}`,
       bytes,
       hash: digest(bytes),
     };
@@ -1405,10 +1409,10 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     const neutralGenuine = nativeCandidates(neutralRoot, [
       '(m)=>{m.exports=require("node:fs")}',
     ])[0];
-    const neutralOwner = nativeOwner(neutralRoot, '(() => { (() => {})(); })();');
-    expect(
-      selectOriginalFactory([neutralOwner, neutralGenuine], nativeRuntime(neutralRoot)),
-    ).toBe(neutralGenuine);
+    const neutralOwner = nativeOwner(neutralRoot, { setup: '(() => { (() => {})(); })();' });
+    expect(selectOriginalFactory([neutralOwner, neutralGenuine], nativeRuntime(neutralRoot))).toBe(
+      neutralGenuine,
+    );
   }, 30_000);
 
   it('does not inherit a data-only owner role across changed bindings, ordering or extra calls', () => {
@@ -1422,7 +1426,7 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     ]) {
       const root = fixture();
       const genuine = nativeCandidates(root, ['(m)=>{m.exports=require("node:fs")}'])[0];
-      const owner = nativeOwner(root, '', tail, cBefore);
+      const owner = nativeOwner(root, { tail, cBefore });
       expect(() => selectOriginalFactory([owner, genuine], nativeRuntime(root))).toThrow(
         'unsupported',
       );
@@ -1436,7 +1440,7 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     ]) {
       const root = fixture();
       const genuine = nativeCandidates(root, ['(m)=>{m.exports=require("node:fs")}'])[0];
-      const owner = nativeOwner(root, setup);
+      const owner = nativeOwner(root, { setup });
       expect(() => selectOriginalFactory([owner, genuine], nativeRuntime(root))).toThrow(
         'unsupported',
       );
@@ -1458,7 +1462,10 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     ]) {
       const root = fixture();
       nativeCandidates(root, ['(m)=>{m.exports=require("node:fs")}']);
-      nativeOwner(root, setup);
+      nativeOwner(root, {
+        setup,
+        tail: 'var started=r.X(0,[],()=>{throw new Error("startup-must-not-run")});module.exports=started;',
+      });
       expect(execute(script, ['prepare', root]).status).toBe(0);
       const assertEagerRefusal = (result) => {
         expect(result.status, 'native-cohort-eager-iife-must-not-be-pruned').toBe(1);
@@ -1478,6 +1485,101 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
         'native-cohort-eager-iife-must-not-be-pruned',
       );
     }
+  }, 30_000);
+
+  it('refuses startup factories that can mutate captured require before comparing providers', () => {
+    const root = fixture();
+    nativeCandidates(root, ['(m)=>{m.exports=require("node:fs")}']);
+    nativeOwner(root, { startup: '()=>{require=()=>({})}' });
+    expect(execute(script, ['prepare', root]).status).toBe(0);
+    const assertStartup = (result) => {
+      expect(result.status, 'native-cohort-startup-require-must-be-readonly').toBe(1);
+      expect(diagnostic(result)).toMatchObject({
+        stage: 'native-identity',
+        reason: 'shape_refused',
+      });
+      expect(result.stdout).not.toContain('recipe_create_bootstrap_compatibility');
+    };
+    assertStartup(execute(compiled, [root]));
+    const source = readFileSync(compiled, 'utf8');
+    const anchor = '!role?.directStartup || startupReadOnly(source, role)';
+    expect(source.split(anchor)).toHaveLength(2);
+    const old = source
+      .replace(anchor, 'true')
+      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    const path = join(root, 'old-startup-dormancy.mjs');
+    put(root, 'old-startup-dormancy.mjs', old);
+    const wrong = execute(path, [root]);
+    expect(wrong.status, wrong.stderr).toBe(0);
+    expect(wrong.stdout).toContain('"factoriesExecuted":0');
+    expect(() => assertStartup(wrong)).toThrow('native-cohort-startup-require-must-be-readonly');
+  }, 30_000);
+
+  it('selects only an executable original entry without chunks and kills the old candidates-zero fallback', () => {
+    const root = fixture();
+    unlinkSync(join(root, '.next/server/chunks/1.js'));
+    nativeOwner(root);
+    const genuine = nativeOwner(root, {
+      name: 'valid-entry.js',
+      tail: 'var started=r.X(0,[],()=>{throw new Error("startup-must-not-run")});module.exports=started;',
+    });
+    expect(execute(script, ['prepare', root]).status).toBe(0);
+    const source = readFileSync(compiled, 'utf8');
+    const anchor = 'eligible[0]';
+    expect(source.split(anchor)).toHaveLength(2);
+    const old = source
+      .replace(anchor, 'candidates[0]')
+      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    const mutant = join(root, 'old-candidates-zero.mjs');
+    put(root, 'old-candidates-zero.mjs', old);
+    const driver = join(root, 'selection-control.mjs');
+    put(
+      root,
+      'selection-control.mjs',
+      `
+      import assert from 'node:assert/strict';
+      import ts from 'typescript';
+      import { scanBuild, visit } from ${JSON.stringify(pathToFileURL(script).href)};
+      const { selectOriginalFactory, probe } = await import(process.argv[2]);
+      const root=process.argv[3], build=scanBuild(root);
+      const runtime=build.files.find(file=>file.relative==='server/webpack-runtime.js');
+      const candidates=['role-owner.js','valid-entry.js'].map(name=>{
+        const file=build.files.find(file=>file.relative==='server/'+name);
+        assert.ok(file, 'original-fixture-file-present');
+        const ast=ts.createSourceFile(file.path,file.bytes.toString('utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+        const entry=visit(ast,n=>ts.isPropertyAssignment(n)&&n.name.getText()==='7')[0];
+        assert.ok(entry, 'original-fixture-provider-present');
+        return {id:'7',node:entry.initializer,file,ast};
+      });
+      assert.equal(selectOriginalFactory(candidates,runtime).file.hash,process.argv[4],
+        'native-provider-selects-executable-owner');
+      probe(root);
+      console.log('native-provider-selects-executable-owner:passed');
+    `,
+    );
+    const positive = execute(driver, [pathToFileURL(compiled).href, root, genuine.file.hash]);
+    expect(positive.status, positive.stderr).toBe(0);
+    expect(positive.stdout).toContain('native-provider-selects-executable-owner:passed');
+    expect(positive.stdout).toContain(`"table":"${genuine.file.hash}"`);
+    expect(positive.stdout).toContain('"factoriesExecuted":0');
+    const wrong = execute(driver, [pathToFileURL(mutant).href, root, genuine.file.hash]);
+    expect(wrong.status).toBe(1);
+    expect(wrong.stderr).toContain('native-provider-selects-executable-owner');
+    expect(wrong.stderr).not.toContain('recipe-create-evidence:unsupported');
+  }, 30_000);
+
+  it('explicitly refuses a data-only singleton with no executable owner or factory invocation', () => {
+    const root = fixture();
+    unlinkSync(join(root, '.next/server/chunks/1.js'));
+    nativeOwner(root);
+    expect(execute(script, ['prepare', root]).status).toBe(0);
+    const result = execute(compiled, [root]);
+    expectRefusal(result, 'unsupported');
+    expect(diagnostic(result)).toMatchObject({
+      stage: 'registration',
+      reason: 'shape_refused',
+    });
+    expect(result.stdout).not.toContain('recipe_create_bootstrap_compatibility');
   }, 30_000);
 
   function childFaultModel(stage, corrupt) {

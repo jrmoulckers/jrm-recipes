@@ -76,6 +76,8 @@ const faultStages = new WeakMap();
 const childReasons = new Set(['shape_refused', 'evidence_refused', 'unexpected_error']);
 const requireProvenance = new WeakMap();
 const ownerRoles = new WeakMap();
+const executableProfiles = new WeakMap();
+const startupProvenance = new WeakMap();
 
 export function atStage(stage, operation) {
   if (!stages.has(stage)) fail('schema');
@@ -237,6 +239,7 @@ function registrationShape(file, ast, operations, dataOnly = false) {
   let x = 0;
   let exported = 0;
   let startupResult;
+  let directStartup;
   const seen = new Set();
   for (const operation of operations) {
     if (operation.declaration) unsupported();
@@ -361,6 +364,7 @@ function registrationShape(file, ast, operations, dataOnly = false) {
       x++;
       startupResult = operation.name;
       calls.add(e);
+      directStartup = e.arguments[0].right.text;
       continue;
     }
     if (
@@ -385,7 +389,7 @@ function registrationShape(file, ast, operations, dataOnly = false) {
     [...calls].some((call) => call.questionDotToken || call.expression.questionDotToken)
   )
     unsupported();
-  return { file, ast, modules, runtime, calls, callbacks, bindings, expressions };
+  return { file, ast, modules, runtime, calls, callbacks, bindings, expressions, directStartup };
 }
 
 /** Executable registration capability never admits the data-only startup role. */
@@ -710,6 +714,56 @@ function inertPropertyName(reference) {
   );
 }
 
+function requireReference(reference) {
+  const parent = reference.parent;
+  return (
+    (ts.isCallExpression(parent) &&
+      parent.expression === reference &&
+      !parent.questionDotToken &&
+      parent.arguments.length === 1 &&
+      ts.isStringLiteral(parent.arguments[0])) ||
+    inertPropertyName(reference)
+  );
+}
+
+function argumentAlias(reference) {
+  if (inertPropertyName(reference)) return false;
+  for (let parent = reference.parent; parent; parent = parent.parent) {
+    if (ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) return false;
+  }
+  return true;
+}
+
+function dynamicScope(n) {
+  return (
+    ts.isWithStatement(n) ||
+    (ts.isCallExpression(n) && identifier(unparen(n.expression), 'eval'))
+  );
+}
+
+function startupReadOnly(source, role) {
+  if (startupProvenance.has(source)) return startupProvenance.get(source);
+  // Startup may reach any sibling: captured-require checks never prune its bodies.
+  const nodes = visit(source, () => true);
+  const references = nodes.filter((node) => identifier(node, 'require'));
+  const reflection = new Set(['caller', 'callee', 'arguments']);
+  const safe =
+    role.modules.some(({ id }) => id === role.directStartup) &&
+    references.length > 0 &&
+    references.every(requireReference) &&
+    !nodes.some(dynamicScope) &&
+    !nodes.some((node) => identifier(node, 'arguments') && argumentAlias(node)) &&
+    !nodes.some(
+      (node) =>
+        (ts.isPropertyAccessExpression(node) && reflection.has(node.name.text)) ||
+        (ts.isElementAccessExpression(node) &&
+          ts.isStringLiteralLike(node.argumentExpression) &&
+          reflection.has(node.argumentExpression.text)),
+    );
+  startupProvenance.set(source, safe);
+  return safe;
+}
+
 function dormantFactory(node) {
   const entry = node.parent;
   const table = entry?.parent;
@@ -745,20 +799,11 @@ function originalRequire(node) {
   }
   collect(source);
   // Only original table definitions and denied-startup callbacks have a dormant role.
-  const dynamicScopes = scope.filter(
-    (n) =>
-      ts.isWithStatement(n) ||
-      (ts.isCallExpression(n) && identifier(unparen(n.expression), 'eval')),
-  );
+  const dynamicScopes = scope.filter(dynamicScope);
   const argumentAliases = scope
     .filter((n) => identifier(n, 'arguments'))
-    .some((reference) => {
-      if (inertPropertyName(reference)) return false;
-      for (let parent = reference.parent; parent; parent = parent.parent) {
-        if (ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) return false;
-      }
-      return true;
-    });
+    .some(argumentAlias);
+  const startupSafe = !role?.directStartup || startupReadOnly(source, role);
   const nativeCall = node.body.statements.at(-1)?.expression?.right;
   const nativeAssignment = node.body.statements.at(-1)?.expression;
   const unprovenCalls = scope.some(
@@ -796,20 +841,10 @@ function originalRequire(node) {
     !argumentAliases &&
     !unprovenCalls &&
     !unprovenEffects &&
+    startupSafe &&
     scope
       .filter((n) => identifier(n, 'require'))
-      .every((reference) => {
-        const parent = reference.parent;
-        if (
-          ts.isCallExpression(parent) &&
-          parent.expression === reference &&
-          !parent.questionDotToken &&
-          parent.arguments.length === 1 &&
-          ts.isStringLiteral(parent.arguments[0])
-        )
-          return true;
-        return inertPropertyName(reference);
-      });
+      .every(requireReference);
   requireProvenance.set(node, safe);
   return safe;
 }
@@ -922,6 +957,29 @@ function factoryOwner(candidate, runtime) {
     unsupported();
 }
 
+function executableOriginal(candidates, runtime) {
+  const eligible = [];
+  for (const candidate of candidates) {
+    let profile = executableProfiles.get(candidate.file);
+    if (!profile) {
+      try {
+        profile = { state: 'executable', wrapper: registration(candidate.file) };
+      } catch (error) {
+        if (!(error instanceof EvidenceFault) || error.code !== 'unsupported') throw error;
+        profile = { state: 'not_executable' };
+      }
+      executableProfiles.set(candidate.file, profile);
+    }
+    if (profile.state === 'executable') eligible.push(candidate);
+  }
+  if (!eligible.length) unsupported();
+  return (
+    eligible.find(
+      (candidate) => dirname(candidate.file.path) === join(dirname(runtime.path), 'chunks'),
+    ) ?? eligible[0]
+  );
+}
+
 export function selectOriginalFactory(candidates, runtime) {
   if (!candidates.length) return atStage('dependency-closure', unsupported);
   for (const candidate of candidates)
@@ -949,12 +1007,8 @@ export function selectOriginalFactory(candidates, runtime) {
         unsupported();
     });
   }
-  // Select an original, never a reconstructed native factory or normalized body.
-  return (
-    candidates.find(
-      (candidate) => dirname(candidate.file.path) === join(dirname(runtime.path), 'chunks'),
-    ) ?? candidates[0]
-  );
+  // Provenance above covers every candidate, including data-only owners.
+  return atStage('registration', () => executableOriginal(candidates, runtime));
 }
 
 export function resolveBinding(build) {
@@ -1260,14 +1314,9 @@ export function bootstrapOnly(build, root = repository) {
       tables.filter((entry) => entry.id === id),
       runtime,
     );
-  const selected = tables.find(
-    ({ file }) =>
-      dirname(file.path) === join(dirname(runtime.path), 'chunks') &&
-      /^\d+\.js$/.test(basename(file.path)),
-  );
-  if (!selected) return atStage('registration', unsupported);
+  const selected = atStage('registration', () => executableOriginal(tables, runtime));
+  atStage('table-owner', () => factoryOwner(selected, runtime));
   const wrapper = atStage('registration', () => registration(selected.file));
-  if (wrapper.runtime) return atStage('registration', unsupported);
   const loaded = atStage('table-registration', () =>
     registerRuntime(
       build,
