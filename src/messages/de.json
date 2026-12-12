@@ -3666,6 +3666,7 @@
       "emailLabel": "E-Mail-Adresse",
       "emailPlaceholder": "you@example.com",
       "joining": "Wird eingetragen…",
+      "requestFailed": "Deine Anfrage konnte nicht abgeschlossen werden. Bitte versuche es erneut.",
       "submit": "Frühen Zugang sichern"
     }
   },

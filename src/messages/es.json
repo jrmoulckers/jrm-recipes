@@ -3666,6 +3666,7 @@
       "emailLabel": "Correo electrónico",
       "emailPlaceholder": "you@example.com",
       "joining": "Uniéndote…",
+      "requestFailed": "No pudimos completar tu solicitud. Inténtalo de nuevo.",
       "submit": "Consigue acceso anticipado"
     }
   },

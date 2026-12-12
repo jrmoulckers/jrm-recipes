@@ -3666,6 +3666,7 @@
       "emailLabel": "البريد الإلكتروني",
       "emailPlaceholder": "you@example.com",
       "joining": "جارٍ الانضمام…",
+      "requestFailed": "تعذر إكمال طلبك. يرجى المحاولة مرة أخرى.",
       "submit": "احصل على وصول مبكر"
     }
   },

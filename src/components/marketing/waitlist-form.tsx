@@ -39,15 +39,20 @@ export function WaitlistForm({
     setError(null);
 
     startTransition(() => {
-      void joinWaitlistAction({ email, source }).then((result) => {
-        if (!result.ok) {
-          setError(result.error);
-          return;
-        }
-        setDone(true);
-        setEmail('');
-        track('waitlist_joined', { source, duplicate: result.duplicate });
-      });
+      return joinWaitlistAction({ email, source }).then(
+        (result) => {
+          if (!result.ok) {
+            setError(result.error);
+            return;
+          }
+          setDone(true);
+          setEmail('');
+          track('waitlist_joined', { source, duplicate: result.duplicate });
+        },
+        () => {
+          setError(t('requestFailed'));
+        },
+      );
     });
   }
 
