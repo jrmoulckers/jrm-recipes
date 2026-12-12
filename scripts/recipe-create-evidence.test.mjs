@@ -2111,10 +2111,10 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     expect(() => selectOriginalFactory([foreign], model.binding.runtime)).toThrow('unsupported');
   });
 
-  it('runs the shared bootstrap-only canary through real absent-source CLI dispatch without a factory invocation', () => {
+  it('pins real CLI producer output and original lexical shadow bindings without invoking factories', () => {
     const root = fixture();
     const factory =
-      '(m,e,r)=>{const dependency=r(2);function lazy(a,b,r){return{get:()=>r()}}throw new Error("factory-must-not-run")}';
+      '(m,e,r)=>{const dependency=r(2);function lazy(a,b,r){{let r=()=>{};return{get:()=>r()}}}throw new Error("factory-must-not-run")}';
     put(
       root,
       '.next/server/chunks/1.js',
@@ -2165,6 +2165,53 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     const assertContract = (actual) =>
       expect(actual, 'closed-ordered-original-input-cli-transcript').toBe(transcript(rows));
     assertContract(result.stdout);
+    expect(readFileSync(tablePath)).toEqual(tableBytes);
+    expect(readFileSync(runtimePath)).toEqual(runtimeBytes);
+    const source = readFileSync(compiled, 'utf8');
+    const outputAnchor = "scope: 'ast_only',";
+    expect(source.split(outputAnchor)).toHaveLength(2);
+    const wrongScopeSource = source
+      .replace(outputAnchor, "scope: 'bootstrap_only',")
+      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    put(root, 'wrong-scope-producer.mjs', wrongScopeSource);
+    const wrongScope = execute(join(root, 'wrong-scope-producer.mjs'), [root]);
+    expect(wrongScope.status, wrongScope.stderr).toBe(result.status);
+    expect(wrongScope.stderr).toBe(result.stderr);
+    expect(wrongScope.stdout).not.toBe(result.stdout);
+    expect(wrongScope.stdout).toBe(
+      transcript([JSON.stringify({ ...witness, scope: 'bootstrap_only' }), rows[1], rows[2]]),
+    );
+    expect(() => assertContract(wrongScope.stdout)).toThrow(
+      'closed-ordered-original-input-cli-transcript',
+    );
+    const bindingAnchor = 'const declarations = shadowBinding?.declarations;';
+    expect(source.split(bindingAnchor)).toHaveLength(2);
+    const nearestFunctionSource = source
+      .replace(
+        bindingAnchor,
+        `let declarations;
+        for(let parent=witness.shadowed.call.parent;parent&&parent!==entry.node;parent=parent.parent){
+          if(!ts.isFunctionLike(parent))continue;
+          const parameter=parent.parameters.find(p=>identifier(p.name,entry.node.parameters[2].name.text));
+          if(parameter){declarations=[parameter];break;}
+        }`,
+      )
+      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    put(root, 'old-nearest-function-parameter.mjs', nearestFunctionSource);
+    const nearestFunction = execute(join(root, 'old-nearest-function-parameter.mjs'), [root]);
+    expectRefusal(nearestFunction, 'unsupported');
+    expect(diagnostic(nearestFunction)).toEqual({
+      v: 1,
+      event: 'recipe_create_probe_refusal',
+      stage: 'witness-shadowed',
+      reason: 'shape_refused',
+    });
+    const assertLexicalBinding = (output) =>
+      expect(output.status, 'witness-uses-the-original-lexical-binding').toBe(0);
+    assertLexicalBinding(result);
+    expect(() => assertLexicalBinding(nearestFunction)).toThrow(
+      'witness-uses-the-original-lexical-binding',
+    );
     expect(readFileSync(tablePath)).toEqual(tableBytes);
     expect(readFileSync(runtimePath)).toEqual(runtimeBytes);
     for (const wrong of [
@@ -2291,7 +2338,19 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
           2:()=>{throw new Error("dependency-must-not-run")}};`,
       );
       expect(execute(script, ['prepare', root]).status).toBe(0);
-      const result = execute(compiled, [root]);
+      let producer = compiled;
+      let proofLossSource;
+      if (stage === 'witness-shadowed') {
+        const source = readFileSync(compiled, 'utf8');
+        const anchor = 'shadowed.push({ call: parent, declarations: symbol.declarations ?? [] });';
+        expect(source.split(anchor)).toHaveLength(2);
+        proofLossSource = source
+          .replace(anchor, 'shadowed.push({ call: parent, declarations: [] });')
+          .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+        put(root, 'missing-original-shadow-proof.mjs', proofLossSource);
+        producer = join(root, 'missing-original-shadow-proof.mjs');
+      }
+      const result = execute(producer, [root]);
       const assertCause = (output) => {
         expectRefusal(output, 'unsupported');
         expect(output.stdout).toBe('');
@@ -2306,7 +2365,7 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       };
       assertCause(result);
       if (stage === 'witness-shadowed') {
-        const source = readFileSync(compiled, 'utf8');
+        const source = proofLossSource;
         const anchor = "atStage('witness-shadowed',";
         expect(source.split(anchor)).toHaveLength(2);
         const mutant = source

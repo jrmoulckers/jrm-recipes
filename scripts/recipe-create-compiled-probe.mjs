@@ -1437,7 +1437,7 @@ function resolverWitness(tables, runtime) {
           declaration ??= parent.parameters.find((p) => identifier(p.name, parameter.name.text));
         }
         if (!nested && call.arguments.length === 1 && numeric(call.arguments[0])) captured ??= call;
-        if (declaration && call.arguments.length === 0) shadowed ??= { call, declaration };
+        if (declaration && call.arguments.length === 0) shadowed ??= { call };
       }
       if (captured && shadowed) witnesses.push({ entry, captured, shadowed });
     }
@@ -1459,10 +1459,21 @@ function resolverWitness(tables, runtime) {
         unsupported();
     });
     atStage('witness-shadowed', () => {
+      // The structural parameter need not be the nearest lexical declaration.
+      const checker = bindingChecker(entry.ast);
+      const shadowBinding = referenceSymbol(checker, unparen(witness.shadowed.call.expression));
+      const loaderBinding = checker.getSymbolAtLocation(entry.node.parameters[2].name);
+      const declarations = shadowBinding?.declarations;
       if (
+        !shadowBinding ||
+        shadowBinding === loaderBinding ||
+        !declarations?.length ||
+        declarations.some((declaration) => declaration.getSourceFile() !== entry.ast) ||
         !dependencies.shadowed.some(
           (s) =>
-            s.call === witness.shadowed.call && s.declarations.includes(witness.shadowed.declaration),
+            s.call === witness.shadowed.call &&
+            s.declarations.length === declarations.length &&
+            s.declarations.every((declaration) => declarations.includes(declaration)),
         )
       )
         unsupported();
