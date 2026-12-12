@@ -1202,6 +1202,36 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       return { ...wrapper.modules[0], file, ast: wrapper.ast };
     });
   }
+  function nativeOwner(
+    root,
+    setup = '',
+    tail = 'var started=r(r.s=999);module.exports=started;',
+    cBefore = true,
+  ) {
+    const ts = require('typescript');
+    const text =
+      `(()=>{${setup}var t={};t.id=90;t.ids=[90];` +
+      't.modules={7:(m)=>{m.exports=require("node:fs")}};' +
+      `var r=require("./webpack-runtime.js");${cBefore ? 'r.C(t);' : ''}${tail}})();`;
+    put(root, '.next/server/role-owner.js', text);
+    const bytes = Buffer.from(text);
+    const file = {
+      path: join(root, '.next/server/role-owner.js'),
+      relative: 'server/role-owner.js',
+      bytes,
+      hash: digest(bytes),
+    };
+    const ast = ts.createSourceFile(
+      file.path,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.JS,
+    );
+    expect(ast.parseDiagnostics).toHaveLength(0);
+    const entry = visit(ast, (n) => ts.isPropertyAssignment(n) && n.name.getText() === '7')[0];
+    return { id: '7', node: entry.initializer, file, ast };
+  }
   const nativeRuntime = (root) =>
     scanBuild(root).files.find(({ relative }) => relative === 'server/webpack-runtime.js');
   const diagnostic = (result) =>
@@ -1348,12 +1378,105 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
         const path = join(root, 'old-bare-eval.mjs');
         put(root, 'old-bare-eval.mjs', old);
         const wrong = execute(path, [root]);
-        expect(wrong.status, wrong.stderr).toBe(0);
-        expect(wrong.stdout).toContain('"factoriesExecuted":0');
-        expect(() => assertScope(wrong)).toThrow(
-          'native-cohort-transparent-direct-eval-must-refuse',
-        );
+        // The closed owner/effect guard now independently refuses this older mutant.
+        assertScope(wrong);
       }
+    }
+  }, 30_000);
+
+  it('recognizes a direct startup owner only as data and never selects or evaluates it', () => {
+    const root = fixture();
+    const genuine = nativeCandidates(root, ['(m)=>{m.exports=require("node:fs")}'])[0];
+    const owner = nativeOwner(root);
+    expect(() => registration(owner.file)).toThrow('unsupported');
+    expect(selectOriginalFactory([owner, genuine], nativeRuntime(root))).toBe(genuine);
+    expect(execute(script, ['prepare', root]).status).toBe(0);
+    const result = execute(compiled, [root]);
+    expect(result.status, result.stderr).toBe(0);
+    const record = result.stdout
+      .split('\n')
+      .filter((text) => text.startsWith('{'))
+      .map((text) => JSON.parse(text))
+      .find((value) => value.event === 'recipe_create_bootstrap_compatibility');
+    expect(record.factoriesExecuted).toBe(0);
+    expect(record.table).not.toBe(owner.file.hash);
+    expect(result.stdout).toContain('feature_absent compiled_not_applicable');
+    const neutralRoot = fixture();
+    const neutralGenuine = nativeCandidates(neutralRoot, [
+      '(m)=>{m.exports=require("node:fs")}',
+    ])[0];
+    const neutralOwner = nativeOwner(neutralRoot, '(() => { (() => {})(); })();');
+    expect(
+      selectOriginalFactory([neutralOwner, neutralGenuine], nativeRuntime(neutralRoot)),
+    ).toBe(neutralGenuine);
+  }, 30_000);
+
+  it('does not inherit a data-only owner role across changed bindings, ordering or extra calls', () => {
+    for (const [tail, cBefore] of [
+      ['var started=(r)(r.s=999);module.exports=started;', true],
+      ['var started=other(other.s=999);module.exports=started;', true],
+      ['var r=r(r.s=999);module.exports=r;', true],
+      ['var started=r(r.s=999,0);module.exports=started;', true],
+      ['var started=r(r.s=999);r.C(t);module.exports=started;', false],
+      ['var started=r(r.s=999);extra();module.exports=started;', true],
+    ]) {
+      const root = fixture();
+      const genuine = nativeCandidates(root, ['(m)=>{m.exports=require("node:fs")}'])[0];
+      const owner = nativeOwner(root, '', tail, cBefore);
+      expect(() => selectOriginalFactory([owner, genuine], nativeRuntime(root))).toThrow(
+        'unsupported',
+      );
+      expect(() => registration(owner.file)).toThrow('unsupported');
+    }
+    for (const setup of [
+      'extra();',
+      '(() => { new Unknown(); })();',
+      '(() => { unknown`payload`; })();',
+      '(() => { const carrier = source; })();',
+    ]) {
+      const root = fixture();
+      const genuine = nativeCandidates(root, ['(m)=>{m.exports=require("node:fs")}'])[0];
+      const owner = nativeOwner(root, setup);
+      expect(() => selectOriginalFactory([owner, genuine], nativeRuntime(root))).toThrow(
+        'unsupported',
+      );
+    }
+  });
+
+  it('inspects eager sibling IIFEs instead of pruning them as dormant table definitions', () => {
+    const source = readFileSync(compiled, 'utf8');
+    const anchor = 'if (definitions.has(current) || role?.callbacks.has(current)) return;';
+    expect(source.split(anchor)).toHaveLength(2);
+    const old = source
+      .replace(anchor, 'return;')
+      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    for (const setup of [
+      '(() => { ((eval))("require = () => ({})"); })();',
+      '((() => { (() => { ((eval))("require = () => ({})"); })(); }))();',
+      '(() => { unknown(); })();',
+      '(() => { t.modules[7](); })();',
+    ]) {
+      const root = fixture();
+      nativeCandidates(root, ['(m)=>{m.exports=require("node:fs")}']);
+      nativeOwner(root, setup);
+      expect(execute(script, ['prepare', root]).status).toBe(0);
+      const assertEagerRefusal = (result) => {
+        expect(result.status, 'native-cohort-eager-iife-must-not-be-pruned').toBe(1);
+        expect(diagnostic(result)).toMatchObject({
+          stage: 'native-identity',
+          reason: 'shape_refused',
+        });
+        expect(result.stdout).not.toContain('recipe_create_bootstrap_compatibility');
+      };
+      assertEagerRefusal(execute(compiled, [root]));
+      const path = join(root, 'old-nonancestor-skip.mjs');
+      put(root, 'old-nonancestor-skip.mjs', old);
+      const wrong = execute(path, [root]);
+      expect(wrong.status, wrong.stderr).toBe(0);
+      expect(wrong.stdout).toContain('"factoriesExecuted":0');
+      expect(() => assertEagerRefusal(wrong)).toThrow(
+        'native-cohort-eager-iife-must-not-be-pruned',
+      );
     }
   }, 30_000);
 

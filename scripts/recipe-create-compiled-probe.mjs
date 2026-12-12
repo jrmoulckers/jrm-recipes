@@ -75,6 +75,7 @@ const stages = new Set([
 const faultStages = new WeakMap();
 const childReasons = new Set(['shape_refused', 'evidence_refused', 'unexpected_error']);
 const requireProvenance = new WeakMap();
+const ownerRoles = new WeakMap();
 
 export function atStage(stage, operation) {
   if (!stages.has(stage)) fail('schema');
@@ -149,8 +150,17 @@ function comma(node) {
 }
 
 /** Unwrap only one zero-argument registration IIFE, never an arbitrary invocation. */
-function statements(ast) {
+function statements(ast, dataOnly = false) {
   let list = [...ast.statements];
+  if (dataOnly) {
+    while (
+      list.length &&
+      ts.isExpressionStatement(list[0]) &&
+      ts.isStringLiteral(list[0].expression) &&
+      list[0].expression.text === 'use strict'
+    )
+      list.shift();
+  }
   if (list.length === 1 && ts.isExpressionStatement(list[0])) {
     const call = unparen(list[0].expression);
     if (ts.isCallExpression(call)) {
@@ -176,7 +186,11 @@ function statements(ast) {
     if (ts.isVariableStatement(statement)) {
       return [...statement.declarationList.declarations].map((declaration) => {
         if (!ts.isIdentifier(declaration.name) || !declaration.initializer) unsupported();
-        return { name: declaration.name.text, expression: unparen(declaration.initializer) };
+        return {
+          name: declaration.name.text,
+          expression: unparen(declaration.initializer),
+          binding: declaration,
+        };
       });
     }
     if (ts.isFunctionDeclaration(statement) && statement.name) return [{ declaration: statement }];
@@ -207,21 +221,32 @@ function moduleProperties(table) {
   });
 }
 
-/** Closed registration shape: table -> original C(table) -> denied X -> export. */
-export function registration(file) {
-  const ast = parse(file);
-  const operations = statements(ast);
+function registrationShape(file, ast, operations, dataOnly = false) {
   const tableNames = new Set(['exports']);
+  const calls = new Set();
+  const callbacks = new Set();
+  const declarations = new Set();
+  const bindings = new Set();
+  const expressions = new Set();
   let modules;
+  let metadataOwner;
+  let tableName;
   let runtime;
   let runtimeName;
   let c = 0;
   let x = 0;
+  let exported = 0;
   let startupResult;
   const seen = new Set();
   for (const operation of operations) {
     if (operation.declaration) unsupported();
+    if (dataOnly && operation.name) {
+      if (declarations.has(operation.name)) unsupported();
+      declarations.add(operation.name);
+    }
     const e = operation.expression;
+    expressions.add(e);
+    if (operation.binding) bindings.add(operation.binding);
     if (
       operation.name &&
       ts.isObjectLiteralExpression(e) &&
@@ -240,6 +265,10 @@ export function registration(file) {
       !runtime
     ) {
       const name = e.left.name.text;
+      if (dataOnly) {
+        if (metadataOwner && metadataOwner !== e.left.expression.text) unsupported();
+        metadataOwner = e.left.expression.text;
+      }
       if (seen.has(name)) unsupported();
       seen.add(name);
       if (name === 'id' && numeric(e.right)) continue;
@@ -252,6 +281,7 @@ export function registration(file) {
         continue;
       if (name === 'modules') {
         modules = moduleProperties(e.right);
+        tableName = e.left.expression.text;
         continue;
       }
       unsupported();
@@ -264,10 +294,12 @@ export function registration(file) {
       identifier(e.expression, 'require') &&
       e.arguments.length === 1 &&
       ts.isStringLiteral(e.arguments[0]) &&
-      /^(?:\.\.\/|\.\/)*webpack-runtime\.js$/.test(e.arguments[0].text)
+      /^(?:\.\.\/|\.\/)*webpack-runtime\.js$/.test(e.arguments[0].text) &&
+      (!dataOnly || /^(?:\.\.\/|\.\/)+webpack-runtime\.js$/.test(e.arguments[0].text))
     ) {
       runtime = e.arguments[0].text;
       runtimeName = operation.name;
+      calls.add(e);
       continue;
     }
     if (
@@ -279,10 +311,12 @@ export function registration(file) {
       e.arguments.length === 1 &&
       ts.isIdentifier(e.arguments[0]) &&
       tableNames.has(e.arguments[0].text) &&
+      (!dataOnly || identifier(e.arguments[0], tableName)) &&
       c === 0 &&
       x === 0
     ) {
       c++;
+      calls.add(e);
       continue;
     }
     if (
@@ -303,6 +337,30 @@ export function registration(file) {
     ) {
       x++;
       startupResult = operation.name;
+      calls.add(e);
+      callbacks.add(e.arguments[2]);
+      continue;
+    }
+    if (
+      dataOnly &&
+      runtime &&
+      c === 1 &&
+      x === 0 &&
+      operation === operations.at(-2) &&
+      operation.name &&
+      ts.isCallExpression(e) &&
+      !e.questionDotToken &&
+      identifier(e.expression, runtimeName) &&
+      e.arguments.length === 1 &&
+      assignment(e.arguments[0]) &&
+      property(e.arguments[0].left, 's') &&
+      !e.arguments[0].left.questionDotToken &&
+      identifier(e.arguments[0].left.expression, runtimeName) &&
+      numeric(e.arguments[0].right)
+    ) {
+      x++;
+      startupResult = operation.name;
+      calls.add(e);
       continue;
     }
     if (
@@ -312,13 +370,68 @@ export function registration(file) {
       property(e.left, 'exports') &&
       identifier(e.left.expression, 'module') &&
       identifier(e.right, startupResult)
-    )
+    ) {
+      if (dataOnly && (exported || operation !== operations.at(-1))) unsupported();
+      exported++;
       continue;
+    }
     unsupported();
   }
   if (!modules || !seen.has('id') || !seen.has('ids') || !seen.has('modules')) unsupported();
   if (runtime ? c !== 1 || x !== 1 : c !== 0 || x !== 0) unsupported();
+  if (dataOnly && runtime && exported !== 1) unsupported();
+  if (
+    dataOnly &&
+    [...calls].some((call) => call.questionDotToken || call.expression.questionDotToken)
+  )
+    unsupported();
+  return { file, ast, modules, runtime, calls, callbacks, bindings, expressions };
+}
+
+/** Executable registration capability never admits the data-only startup role. */
+export function registration(file) {
+  const ast = parse(file);
+  const { modules, runtime } = registrationShape(file, ast, statements(ast));
   return { file, ast, modules, runtime };
+}
+
+function literalIife(call) {
+  if (!ts.isCallExpression(call) || call.questionDotToken || call.arguments.length) return false;
+  const fn = unparen(call.expression);
+  return (
+    (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) &&
+    !fn.modifiers?.length &&
+    !fn.asteriskToken &&
+    !fn.parameters.length &&
+    ts.isBlock(fn.body)
+  );
+}
+
+function ownerRole(ast) {
+  if (ownerRoles.has(ast)) return ownerRoles.get(ast);
+  const operations = statements(ast, true);
+  const retained = [];
+  let beforeTable = true;
+  for (const operation of operations) {
+    // Setup remains in the original AST for the separate closed effect check.
+    if (
+      beforeTable &&
+      !operation.name &&
+      !operation.declaration &&
+      ts.isCallExpression(operation.expression)
+    )
+      continue;
+    if (
+      operation.expression &&
+      assignment(operation.expression) &&
+      property(operation.expression.left, 'modules')
+    )
+      beforeTable = false;
+    retained.push(operation);
+  }
+  const role = registrationShape(undefined, ast, retained, true);
+  ownerRoles.set(ast, role);
+  return role;
 }
 
 /** Runtime setup may define functions, but may not perform top-level I/O/startup. */
@@ -597,23 +710,41 @@ function inertPropertyName(reference) {
   );
 }
 
+function dormantFactory(node) {
+  const entry = node.parent;
+  const table = entry?.parent;
+  const owner = table?.parent;
+  return (
+    (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
+    ts.isPropertyAssignment(entry) &&
+    entry.initializer === node &&
+    numeric(entry.name) &&
+    ts.isObjectLiteralExpression(table) &&
+    assignment(owner) &&
+    owner.right === table &&
+    property(owner.left, 'modules') &&
+    ts.isIdentifier(owner.left.expression)
+  );
+}
+
 function originalRequire(node) {
   const source = node.getSourceFile();
   if (!source || !ts.isSourceFile(source)) return false;
   if (requireProvenance.has(node)) return requireProvenance.get(node);
   const ancestors = new Set();
   for (let parent = node; parent; parent = parent.parent) ancestors.add(parent);
+  const role = dormantFactory(node) ? ownerRole(source) : undefined;
+  const definitions = new Set(role?.modules.map((entry) => entry.node));
   const scope = [];
   function collect(current) {
     if (ts.isFunctionLike(current) && !ancestors.has(current)) {
-      if (ts.isFunctionDeclaration(current) && current.name) scope.push(current.name);
-      return;
+      if (definitions.has(current) || role?.callbacks.has(current)) return;
     }
     scope.push(current);
     ts.forEachChild(current, collect);
   }
   collect(source);
-  // Sibling factory bodies are dormant, not lexical ancestors of this provider.
+  // Only original table definitions and denied-startup callbacks have a dormant role.
   const dynamicScopes = scope.filter(
     (n) =>
       ts.isWithStatement(n) ||
@@ -628,9 +759,43 @@ function originalRequire(node) {
       }
       return true;
     });
+  const nativeCall = node.body.statements.at(-1)?.expression?.right;
+  const nativeAssignment = node.body.statements.at(-1)?.expression;
+  const unprovenCalls = scope.some(
+    (current) =>
+      ts.isNewExpression(current) ||
+      ts.isTaggedTemplateExpression(current) ||
+      (ts.isCallExpression(current) &&
+        current !== nativeCall &&
+        !role?.calls.has(current) &&
+        !literalIife(current)),
+  );
+  const unprovenEffects =
+    role &&
+    scope.some((current) => {
+      if (ts.isVariableDeclaration(current)) return !role.bindings.has(current);
+      if (ts.isExpressionStatement(current)) {
+        if (ts.isStringLiteral(current.expression) && current.expression.text === 'use strict')
+          return false;
+        return comma(current.expression).some(
+          (expression) =>
+            !role.expressions.has(expression) &&
+            expression !== nativeAssignment &&
+            !literalIife(expression),
+        );
+      }
+      return (
+        ts.isStatement(current) &&
+        !ts.isBlock(current) &&
+        !ts.isVariableStatement(current) &&
+        !ts.isEmptyStatement(current)
+      );
+    });
   const safe =
     dynamicScopes.length === 0 &&
     !argumentAliases &&
+    !unprovenCalls &&
+    !unprovenEffects &&
     scope
       .filter((n) => identifier(n, 'require'))
       .every((reference) => {
@@ -769,7 +934,9 @@ export function selectOriginalFactory(candidates, runtime) {
       ),
       Buffer.byteLength(candidate.file.bytes.toString('utf8').slice(0, candidate.node.end), 'utf8'),
     );
-  const requests = candidates.map(({ node }) => nativeIdentity(node));
+  const requests = candidates.map(({ node }) =>
+    atStage('native-identity', () => nativeIdentity(node)),
+  );
   const request = requests.find((value) => value !== undefined);
   const nativeCohort = candidates.some(({ node }) => nativeProviderCandidate(node));
   if (nativeCohort) {
