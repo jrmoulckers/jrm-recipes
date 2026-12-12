@@ -1241,6 +1241,8 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       ['require = replacement;'],
       ['({ value: require } = source);'],
       ['require.cache = source;'],
+      ['arguments[2] = replacement;'],
+      ['const alias = arguments; alias[2] = replacement;'],
       ['with ({ require: replacement }) {', '}'],
       ['eval("var require = replacement");'],
     ])
@@ -1262,7 +1264,8 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     const assertProvenance = (result) => {
       expect(result.status, 'native-cohort-require-provenance').toBe(1);
       expect(diagnostic(result)).toMatchObject({
-        stage: 'native-identity', reason: 'shape_refused',
+        stage: 'native-identity',
+        reason: 'shape_refused',
       });
       expect(result.stdout).not.toContain('recipe_create_bootstrap_compatibility');
       expect(result.stderr).not.toContain('factory-must-not-run');
@@ -1271,7 +1274,8 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     const source = readFileSync(compiled, 'utf8');
     const anchor = '!originalRequire(node)';
     expect(source.split(anchor)).toHaveLength(2);
-    const old = source.replace(anchor, 'false')
+    const old = source
+      .replace(anchor, 'false')
       .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
     const path = join(root, 'old-require-provenance.mjs');
     put(root, 'old-require-provenance.mjs', old);
@@ -1281,16 +1285,91 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     expect(() => assertProvenance(wrong)).toThrow('native-cohort-require-provenance');
   }, 30_000);
 
+  it('does not reclassify an all-invalid native cohort as exact-byte non-native code', () => {
+    for (const definition of [
+      '(m)=>{const alias=require;m.exports=alias("node:fs")}',
+      '(m)=>{const request="node:fs";m.exports=require(request)}',
+      '(m)=>{m.exports=require("node:fs").readFile}',
+    ]) {
+      const root = fixture();
+      const candidates = nativeCandidates(root, [definition]);
+      let refusal;
+      try {
+        selectOriginalFactory(candidates, nativeRuntime(root));
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal?.code).toBe('unsupported');
+      expect(refusalRecord(refusal).stage).toBe('native-identity');
+    }
+  });
+
+  it('refuses transparent direct-eval envelopes without running them and ignores dormant sibling bodies', () => {
+    const source = readFileSync(compiled, 'utf8');
+    const anchor = "identifier(unparen(n.expression), 'eval')";
+    expect(source.split(anchor)).toHaveLength(2);
+    for (const callee of ['eval', '(eval)', '((eval))', 'dormant-sibling']) {
+      const root = fixture();
+      nativeCandidates(root, ['(m)=>{m.exports=require("node:fs")}']);
+      const payload = '"var require = () => ({})"';
+      const eager = callee === 'dormant-sibling' ? '' : `${callee}(${payload});`;
+      const sibling =
+        callee === 'dormant-sibling'
+          ? `,8:()=>{((eval))(${payload});throw new Error("hostile-eval-must-not-run")}`
+          : '';
+      put(
+        root,
+        '.next/server/eval-envelope.js',
+        `(()=>{${eager}var t={};t.id=90;t.ids=[90];` +
+          `t.modules={7:(m)=>{m.exports=require("node:fs")}${sibling}};` +
+          'var r=require("./webpack-runtime.js");r.C(t);' +
+          'var started=r.X(0,[],()=>{throw new Error("hostile-eval-must-not-run")});module.exports=started;})();',
+      );
+      expect(execute(script, ['prepare', root]).status).toBe(0);
+      const assertScope = (result) => {
+        expect(result.status, 'native-cohort-transparent-direct-eval-must-refuse').toBe(1);
+        expect(diagnostic(result)).toMatchObject({
+          stage: 'native-identity',
+          reason: 'shape_refused',
+        });
+        expect(result.stdout).not.toContain('recipe_create_bootstrap_compatibility');
+        expect(result.stderr).not.toContain('hostile-eval-must-not-run');
+      };
+      const intact = execute(compiled, [root]);
+      if (callee === 'dormant-sibling') {
+        expect(intact.status, intact.stderr).toBe(0);
+        expect(intact.stdout).toContain('"factoriesExecuted":0');
+      } else {
+        assertScope(intact);
+        if (callee === 'eval') continue;
+        const old = source
+          .replace(anchor, "identifier(n.expression, 'eval')")
+          .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+        const path = join(root, 'old-bare-eval.mjs');
+        put(root, 'old-bare-eval.mjs', old);
+        const wrong = execute(path, [root]);
+        expect(wrong.status, wrong.stderr).toBe(0);
+        expect(wrong.stdout).toContain('"factoriesExecuted":0');
+        expect(() => assertScope(wrong)).toThrow(
+          'native-cohort-transparent-direct-eval-must-refuse',
+        );
+      }
+    }
+  }, 30_000);
+
   function childFaultModel(stage, corrupt) {
     const root = fixture(true);
     put(
       root,
       '.next/server/webpack-runtime.js',
-      runtimeModel.replace('dispatch.m = table;', `dispatch.m = table;
+      runtimeModel.replace(
+        'dispatch.m = table;',
+        `dispatch.m = table;
         dispatch.d = (target, fields) => {
           for (const key of Object.keys(fields))
             Object.defineProperty(target, key, { enumerable: true, get: fields[key] });
-        };`),
+        };`,
+      ),
     );
     put(
       root,
@@ -1308,35 +1387,49 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     );
     expect(execute(script, ['prepare', root]).status).toBe(0);
     const source = readFileSync(compiled, 'utf8');
-    const fault = 'if(process.env.RECIPE_CREATE_CI_DIAGNOSTICS==="1")' +
+    const fault =
+      'if(process.env.RECIPE_CREATE_CI_DIAGNOSTICS==="1")' +
       '{throw new Error("RAW_CHILD_CAUSE_CANARY");}';
     const anchors = {
-      'runtime-bootstrap': "runtime = atStage('runtime-bootstrap', () => evaluate(binding.runtime));",
+      'runtime-bootstrap':
+        "runtime = atStage('runtime-bootstrap', () => evaluate(binding.runtime));",
       'table-registration': 'for (const wrapper of binding.wrappers) {',
       operation: 'async function operationProof(observer, asyncBaseline) {',
     };
     const anchor = anchors[stage];
     expect(source.split(anchor)).toHaveLength(2);
-    let injected = stage === 'runtime-bootstrap'
-      ? source.replace(anchor, `runtime = atStage('runtime-bootstrap', () => {${fault}return evaluate(binding.runtime);});`)
-      : source.replace(anchor, `${anchor}\n${fault}`);
+    let injected =
+      stage === 'runtime-bootstrap'
+        ? source.replace(
+            anchor,
+            `runtime = atStage('runtime-bootstrap', () => {${fault}return evaluate(binding.runtime);});`,
+          )
+        : source.replace(anchor, `${anchor}\n${fault}`);
     if (corrupt === 'oversized') {
-      injected = injected.replace(fault,
-        `if(process.env.RECIPE_CREATE_CI_DIAGNOSTICS==="1")writeSync(2,Buffer.from("x".repeat(limits.line+1)+"\\n"));${fault}`);
+      injected = injected.replace(
+        fault,
+        `if(process.env.RECIPE_CREATE_CI_DIAGNOSTICS==="1")writeSync(2,Buffer.from("x".repeat(limits.line+1)+"\\n"));${fault}`,
+      );
     } else if (corrupt) {
       const record = {
         malformed: 'Buffer.from("{broken\\n")',
         duplicate: 'Buffer.concat([line(refusalRecord(error)),line(refusalRecord(error))])',
         unknown: 'line({...refusalRecord(error),stage:"unknown"})',
-        'duplicate-key': 'Buffer.from(\'{"v":1,"event":"recipe_create_probe_refusal","stage":"operation","stage":"operation","reason":"unexpected_error"}\\n\')',
+        'duplicate-key':
+          'Buffer.from(\'{"v":1,"event":"recipe_create_probe_refusal","stage":"operation","stage":"operation","reason":"unexpected_error"}\\n\')',
       }[corrupt];
       expect(record).toBeDefined();
       const output = 'const bytes = line(refusalRecord(error));';
       expect(injected.split(output)).toHaveLength(2);
-      injected = injected.replace(output,
-        `const bytes = process.env.RECIPE_CREATE_CI_DIAGNOSTICS==="1"?${record}:line(refusalRecord(error));`);
+      injected = injected.replace(
+        output,
+        `const bytes = process.env.RECIPE_CREATE_CI_DIAGNOSTICS==="1"?${record}:line(refusalRecord(error));`,
+      );
     }
-    injected = injected.replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    injected = injected.replace(
+      "'./recipe-create-evidence.mjs'",
+      JSON.stringify(pathToFileURL(script).href),
+    );
     const path = join(root, 'controlled-child-fault.mjs');
     put(root, 'controlled-child-fault.mjs', injected);
     return execute(path, [root]);
@@ -1348,7 +1441,10 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       const result = childFaultModel(stage);
       expectRefusal(result, 'compiled_integrity');
       expect(diagnostic(result)).toEqual({
-        v: 1, event: 'recipe_create_probe_refusal', stage, reason: 'unexpected_error',
+        v: 1,
+        event: 'recipe_create_probe_refusal',
+        stage,
+        reason: 'unexpected_error',
       });
       expect(result.stderr).not.toContain('RAW_CHILD_CAUSE_CANARY');
       expect(result.stderr.split('\n').filter((text) => text.startsWith('{'))).toHaveLength(1);
@@ -1362,8 +1458,10 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       const result = childFaultModel('runtime-bootstrap', corrupt);
       expectRefusal(result, 'compiled_integrity');
       expect(diagnostic(result)).toEqual({
-        v: 1, event: 'recipe_create_probe_refusal',
-        stage: 'verification', reason: 'child_diagnostic_refused',
+        v: 1,
+        event: 'recipe_create_probe_refusal',
+        stage: 'verification',
+        reason: 'child_diagnostic_refused',
       });
       expect(result.stderr).not.toContain('RAW_CHILD_CAUSE_CANARY');
       expect(result.stderr).not.toContain('broken');

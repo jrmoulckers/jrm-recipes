@@ -584,51 +584,76 @@ function functions(factory) {
   return found;
 }
 
+function inertPropertyName(reference) {
+  const parent = reference.parent;
+  return (
+    ((ts.isPropertyAccessExpression(parent) ||
+      ts.isPropertyAssignment(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isPropertyDeclaration(parent)) &&
+      parent.name === reference) ||
+    ((ts.isBindingElement(parent) || ts.isImportSpecifier(parent)) &&
+      parent.propertyName === reference)
+  );
+}
+
 function originalRequire(node) {
   const source = node.getSourceFile();
   if (!source || !ts.isSourceFile(source)) return false;
-  if (requireProvenance.has(source)) return requireProvenance.get(source);
-  // Conservatively reject bindings, aliases and mutations anywhere in the envelope.
-  const dynamicScopes = visit(
-    source,
-    (n) => ts.isWithStatement(n) ||
-      (ts.isCallExpression(n) && identifier(n.expression, 'eval')),
+  if (requireProvenance.has(node)) return requireProvenance.get(node);
+  const ancestors = new Set();
+  for (let parent = node; parent; parent = parent.parent) ancestors.add(parent);
+  const scope = [];
+  function collect(current) {
+    if (ts.isFunctionLike(current) && !ancestors.has(current)) {
+      if (ts.isFunctionDeclaration(current) && current.name) scope.push(current.name);
+      return;
+    }
+    scope.push(current);
+    ts.forEachChild(current, collect);
+  }
+  collect(source);
+  // Sibling factory bodies are dormant, not lexical ancestors of this provider.
+  const dynamicScopes = scope.filter(
+    (n) =>
+      ts.isWithStatement(n) ||
+      (ts.isCallExpression(n) && identifier(unparen(n.expression), 'eval')),
   );
-  const safe = dynamicScopes.length === 0 &&
-    visit(source, (n) => identifier(n, 'require')).every((reference) => {
-    const parent = reference.parent;
-    if (
-      ts.isCallExpression(parent) &&
-      parent.expression === reference &&
-      !parent.questionDotToken &&
-      parent.arguments.length === 1 &&
-      ts.isStringLiteral(parent.arguments[0])
-    )
+  const argumentAliases = scope
+    .filter((n) => identifier(n, 'arguments'))
+    .some((reference) => {
+      if (inertPropertyName(reference)) return false;
+      for (let parent = reference.parent; parent; parent = parent.parent) {
+        if (ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) return false;
+      }
       return true;
-    return (
-      ((ts.isPropertyAccessExpression(parent) ||
-        ts.isPropertyAssignment(parent) ||
-        ts.isMethodDeclaration(parent) ||
-        ts.isPropertyDeclaration(parent)) &&
-        parent.name === reference) ||
-      ((ts.isBindingElement(parent) || ts.isImportSpecifier(parent)) &&
-        parent.propertyName === reference)
-    );
-  });
-  requireProvenance.set(source, safe);
+    });
+  const safe =
+    dynamicScopes.length === 0 &&
+    !argumentAliases &&
+    scope
+      .filter((n) => identifier(n, 'require'))
+      .every((reference) => {
+        const parent = reference.parent;
+        if (
+          ts.isCallExpression(parent) &&
+          parent.expression === reference &&
+          !parent.questionDotToken &&
+          parent.arguments.length === 1 &&
+          ts.isStringLiteral(parent.arguments[0])
+        )
+          return true;
+        return inertPropertyName(reference);
+      });
+  requireProvenance.set(node, safe);
   return safe;
 }
 
 function nativeProviderCandidate(node) {
-  return visit(
-    node.body,
-    (n) =>
-      ts.isCallExpression(n) &&
-      identifier(n.expression, 'require') &&
-      n.arguments.length === 1 &&
-      ts.isStringLiteral(n.arguments[0]) &&
-      natives.has(n.arguments[0].text),
-  ).length > 0;
+  return (
+    strings(node).some((value) => natives.has(value)) &&
+    visit(node.body, (n) => identifier(n, 'require') && !inertPropertyName(n)).length > 0
+  );
 }
 
 export function nativeIdentity(node) {
@@ -881,6 +906,11 @@ function privateBinding(runtime, tables) {
       return atStage('table-owner', unsupported);
     chosen.set(entry.file.path, wrapper);
     closure.set(id, entry);
+    if (
+      visit(entry.node.body, (n) => identifier(n, 'require') && !inertPropertyName(n)).length &&
+      nativeIdentity(entry.node) === undefined
+    )
+      return atStage('native-identity', unsupported);
     const parameters = entry.node.parameters;
     const requireName = parameters[2]?.name;
     for (const call of visit(entry.node.body, ts.isCallExpression)) {
