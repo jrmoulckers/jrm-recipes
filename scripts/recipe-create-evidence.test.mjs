@@ -1248,12 +1248,16 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
       .map((text) => JSON.parse(text))
       .find((record) => record.event === 'recipe_create_probe_refusal');
 
-  function dependencyFixture(extra = '', loader = 'r') {
+  const modelExportHelper = 'dispatch.d=(target,fields)=>{for(const key of Object.keys(fields))Object.defineProperty(target,key,{get:fields[key]})};';
+  function dependencyFixture(extra = '', loader = 'r', runtimeExtra = '') {
     const root = fixture();
-    put(root, '.next/server/webpack-runtime.js', runtimeModel.replace(
+    const runtime = runtimeModel.replace(
       'dispatch.m = table;',
-      'dispatch.m = table;dispatch.d=(target,fields)=>{for(const key of Object.keys(fields))Object.defineProperty(target,key,{get:fields[key]})};',
-    ));
+      'dispatch.m = table;' + modelExportHelper,
+    );
+    put(root, '.next/server/webpack-runtime.js', typeof runtimeExtra === 'function'
+      ? runtimeExtra(runtime)
+      : runtime.replace('module.exports = dispatch;', runtimeExtra + 'module.exports = dispatch;'));
     put(root, '.next/server/chunks/1.js',
       `"use strict";exports.id=1;exports.ids=[1];exports.modules={1:(m,e,${loader})=>{
         const markers=["recipe_create_ci_phase","recipe_create_ci_capture","__heirloomCreateCiV2"];
@@ -1329,6 +1333,131 @@ describe('compiled probe boundary controls (not production bundle proof)', () =>
     expect(failure?.code).toBe('unsupported');
     expect(refusalRecord(failure)).toMatchObject({ stage, reason: 'shape_refused' });
   });
+
+  it('refuses an unprovable implicit loader argument when a dependency has no explicit loader parameter', () => {
+    const root = dependencyFixture();
+    const path = join(root, '.next/server/chunks/1.js');
+    const original = readFileSync(path, 'utf8');
+    const changed = original.replace('2:(m)=>{m.exports=2;}', '2:function(m){m.exports=arguments[2](3);}');
+    expect(changed).not.toBe(original);
+    put(root, '.next/server/chunks/1.js', changed);
+    let failure;
+    try {
+      resolveBinding(scanBuild(root));
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure?.code).toBe('unsupported');
+    expect(refusalRecord(failure)).toMatchObject({stage: 'dependency-binding', reason: 'shape_refused'});
+  });
+
+  const helperRoles = (runtime, poison = false) => runtime
+    .replace(modelExportHelper, `dispatch.d=(target,fields)=>{
+      for(var key in fields)dispatch.o(fields,key)&&!dispatch.o(target,key)&&
+      Object.defineProperty(target,key,{enumerable:!0,get:fields[key]});};`)
+    .replace('dispatch.n = prototype;', `dispatch.n=value=>{
+      var selected=value&&value.__esModule?()=>value.default:()=>value;
+      return dispatch.d(selected,{a:selected}),selected;};`)
+    .replace('module.exports = dispatch;', `
+    dispatch.o=(left,key)=>${poison ? 'dispatch.e(left)' : 'Object.prototype.hasOwnProperty.call(left,key)'};
+    dispatch.r=target=>{
+      "u">typeof Symbol&&Symbol.toStringTag&&Object.defineProperty(target,Symbol.toStringTag,{value:"Module"}),
+      Object.defineProperty(target,"__esModule",{value:!0});
+    };
+    dispatch.nmd=record=>(record.paths=[],record.children||(record.children=[]),record);
+    ${poison ? 'dispatch.e=id=>dispatch.f.require(id,[]);' : ''}
+    module.exports = dispatch;`);
+  const indirectLoading = 'dispatch.e=id=>dispatch.f.require(id,[]);';
+
+  it('proves original intrinsic, export, interop and module-data bodies rather than trusting their slot names', () => {
+    const root = dependencyFixture(`
+      r.n({__esModule:true,default:3});
+      r.o(e,"model");
+      r.r(e);
+      r.nmd(m);
+    `, 'r', helperRoles);
+    const build = scanBuild(root);
+    const binding = resolveBinding(build);
+    expect(binding.closure).toEqual(['1', '2']);
+    expect(instantiate(build, binding, undefined, root).observer({}, () => 'closed-model')).toBe('closed-model');
+  });
+
+  it.each([
+    ['r.e(unknownChunk);', indirectLoading],
+    ['r.u(unknownChunk);', indirectLoading + 'dispatch.u=id=>dispatch.e(id);'],
+    ['r.u(e,{});', 'dispatch.u=(target,fields)=>{var relay=dispatch.d;return relay(target,fields)};'],
+    ['void 0;', (runtime) => helperRoles(runtime, true)],
+    ['r.o(e);', helperRoles],
+  ])('refuses indirect, aliased, transitive or wrong-arity selected helpers before execution: %s',
+    (body, definitions) => {
+      let failure;
+      try {
+        resolveBinding(scanBuild(dependencyFixture(body, 'r', definitions)));
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure?.code).toBe('unsupported');
+      expect(refusalRecord(failure)).toMatchObject({
+        stage: 'dependency-binding',
+        reason: 'shape_refused',
+      });
+    });
+
+  it('kills the old absence heuristic at the named indirect-loading refusal without invoking a helper or factory', () => {
+    const root = dependencyFixture('r.e(unknownChunk);', 'r', indirectLoading);
+    const source = readFileSync(compiled, 'utf8');
+    const begin = source.indexOf('function runtimeHelpers(runtime) {');
+    const end = source.indexOf('\nfunction moduleDependencies(', begin);
+    expect(begin).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(begin);
+    expect(source.split('function runtimeHelpers(runtime) {')).toHaveLength(2);
+    const old = `function runtimeHelpers(runtime) {
+      const {ast}=runtimeShape(runtime),checker=bindingChecker(ast);
+      const exports=visit(ast,n=>assignment(n)&&property(n.left,'exports')&&identifier(n.left.expression,'module')&&ts.isIdentifier(n.right));
+      if(exports.length!==1)unsupported();
+      const owner=referenceSymbol(checker,exports[0].right),helpers=new Map();
+      for(const node of visit(ast,assignment)){
+        if(!ts.isPropertyAccessExpression(node.left)||!ts.isIdentifier(node.left.expression)||
+          referenceSymbol(checker,node.left.expression)!==owner||
+          (!ts.isArrowFunction(node.right)&&!ts.isFunctionExpression(node.right))||
+          ['C','X'].includes(node.left.name.text))continue;
+        const loading=visit(node.right.body,call=>ts.isCallExpression(call)&&
+          (call.expression.kind===ts.SyntaxKind.ThisKeyword||
+          (ts.isIdentifier(call.expression)&&referenceSymbol(checker,call.expression)===owner)));
+        if(!loading.length)helpers.set(node.left.name.text,{arity:node.right.parameters.length});
+      }
+      return helpers;
+    }\n`;
+    const mutant = (source.slice(0, begin) + old + source.slice(end))
+      .replace("'./recipe-create-evidence.mjs'", JSON.stringify(pathToFileURL(script).href));
+    put(root, 'old-helper-absence.mjs', mutant);
+    put(root, 'closed-helper-control.mjs', `
+      import assert from 'node:assert/strict';
+      import {scanBuild} from ${JSON.stringify(pathToFileURL(script).href)};
+      const {resolveBinding,refusalRecord}=await import(process.argv[2]);
+      assert.throws(()=>resolveBinding(scanBuild(process.argv[3])),
+        error=>error.code==='unsupported'&&refusalRecord(error).stage==='dependency-binding',
+        'closed-helper-role-refuses-indirect-loading');
+      console.log('closed-helper-role-refuses-indirect-loading:passed');
+    `);
+    const driver = join(root, 'closed-helper-control.mjs');
+    const positive = execute(driver, [pathToFileURL(compiled).href, root]);
+    expect(positive.status, positive.stderr).toBe(0);
+    expect(positive.stdout).toContain('closed-helper-role-refuses-indirect-loading:passed');
+    const negative = execute(driver, [pathToFileURL(join(root, 'old-helper-absence.mjs')).href, root]);
+    expect(negative.status).toBe(1);
+    expect(negative.stderr).toContain('closed-helper-role-refuses-indirect-loading');
+    expect(negative.stderr).toContain('Missing expected exception');
+    console.info(JSON.stringify({
+      event: 'recipe_create_helper_role_control',
+      scope: 'independently_constructed_model',
+      assertion: 'closed-helper-role-refuses-indirect-loading',
+      intact: 'passed',
+      oldAbsenceHeuristic: 'named_assertion_rejected',
+      factoriesExecuted: 0,
+      productionBundleCredit: false,
+    }));
+  }, 30_000);
 
   it('kills the old text-only collector at the named lexical dependency assertion', () => {
     const root = dependencyFixture();

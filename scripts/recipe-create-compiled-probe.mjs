@@ -1036,19 +1036,161 @@ function runtimeHelpers(runtime) {
   if (exports.length !== 1) unsupported();
   const owner = referenceSymbol(checker, exports[0].right);
   if (!owner) unsupported();
-  const helpers = new Set();
-  for (const node of visit(ast, assignment)) {
-    if (!ts.isPropertyAccessExpression(node.left) ||
-      !ts.isIdentifier(node.left.expression) ||
-      referenceSymbol(checker, node.left.expression) !== owner ||
-      (!ts.isArrowFunction(node.right) && !ts.isFunctionExpression(node.right)) ||
-      ['C', 'X'].includes(node.left.name.text))
-      continue;
-    const loading = visit(node.right.body, (call) => ts.isCallExpression(call) &&
-      (call.expression.kind === ts.SyntaxKind.ThisKeyword ||
-        (ts.isIdentifier(call.expression) && referenceSymbol(checker, call.expression) === owner)));
-    if (!loading.length) helpers.add(node.left.name.text);
+  // Only these closed roles are proved; this is not an arbitrary-helper purity test.
+  const helpers = new Map();
+  const definitions = visit(ast, (node) => assignment(node) &&
+    ts.isPropertyAccessExpression(node.left) && ts.isIdentifier(node.left.expression) &&
+    referenceSymbol(checker, node.left.expression) === owner &&
+    !['C', 'X'].includes(node.left.name.text) &&
+    (ts.isArrowFunction(node.right) || ts.isFunctionExpression(node.right)));
+  const ref = (node, symbol) => ts.isIdentifier(unparen(node)) &&
+    referenceSymbol(checker, unparen(node)) === symbol;
+  const member = (node, symbol, name) => ts.isPropertyAccessExpression(unparen(node)) &&
+    !unparen(node).questionDotToken && unparen(node).name.text === name &&
+    ref(unparen(node).expression, symbol);
+  const truth = (node) => node.kind === ts.SyntaxKind.TrueKeyword ||
+    (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken &&
+      numeric(node.operand) && node.operand.text === '0');
+  const intrinsic = (node, path) => {
+    node = unparen(node);
+    for (let index = path.length - 1; index > 0; index--) {
+      if (!ts.isPropertyAccessExpression(node) || node.questionDotToken ||
+        node.name.text !== path[index]) return false;
+      node = unparen(node.expression);
+    }
+    return identifier(node, path[0]) &&
+      !referenceSymbol(checker, node)?.declarations?.length;
+  };
+  const call = (node, callee, args) => ts.isCallExpression(unparen(node)) &&
+    !unparen(node).questionDotToken && callee(unparen(node).expression) &&
+    unparen(node).arguments.length === args.length &&
+    args.every((test, index) => test(unparen(node).arguments[index]));
+  const builtin = (node, path, args) => call(node, (n) => intrinsic(n, path), args);
+  const delegated = (node, role, args) => call(node, (callee) =>
+    ts.isPropertyAccessExpression(callee) && !callee.questionDotToken &&
+    ref(callee.expression, owner) && helpers.get(callee.name.text)?.role === role, args);
+  const record = (node, fields) => ts.isObjectLiteralExpression(node) &&
+    node.properties.length === Object.keys(fields).length &&
+    node.properties.every((p) => ts.isPropertyAssignment(p) &&
+      (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+      Object.hasOwn(fields, p.name.text) && fields[p.name.text](p.initializer)) &&
+    new Set(node.properties.map((p) => p.name.text)).size === node.properties.length;
+  const element = (node, object, key) => ts.isElementAccessExpression(node) &&
+    !node.questionDotToken && ref(node.expression, object) && ref(node.argumentExpression, key);
+  const split = (node, operator) => ts.isBinaryExpression(unparen(node)) &&
+    unparen(node).operatorToken.kind === operator
+    ? [...split(unparen(node).left, operator), ...split(unparen(node).right, operator)]
+    : [unparen(node)];
+  const returned = (body) => !ts.isBlock(body) ? unparen(body) :
+    body.statements.length === 1 && ts.isReturnStatement(body.statements[0]) &&
+      body.statements[0].expression ? unparen(body.statements[0].expression) : undefined;
+  function roleFor(fn) {
+    if (fn.modifiers?.length || fn.asteriskToken || fn.name ||
+      !fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer &&
+        !p.dotDotDotToken && !p.questionToken && !p.modifiers?.length)) return;
+    const parameters = fn.parameters.map((p) => checker.getSymbolAtLocation(p.name));
+    if (parameters.some((p, index) => !p || p.declarations?.length !== 1 ||
+      p.declarations[0] !== fn.parameters[index])) return;
+    const [target, fields] = parameters;
+    const value = returned(fn.body);
+    if (parameters.length === 2 && value &&
+      builtin(value, ['Object', 'prototype', 'hasOwnProperty', 'call'],
+        [(n) => ref(n, target), (n) => ref(n, fields)])) return 'own-property';
+    if (parameters.length === 2 && ts.isBlock(fn.body) && fn.body.statements.length === 1) {
+      const loop = fn.body.statements[0];
+      if ((ts.isForInStatement(loop) || ts.isForOfStatement(loop)) &&
+        !loop.awaitModifier && ts.isVariableDeclarationList(loop.initializer) &&
+        loop.initializer.declarations.length === 1) {
+        const declaration = loop.initializer.declarations[0];
+        const key = ts.isIdentifier(declaration.name) && !declaration.initializer &&
+          checker.getSymbolAtLocation(declaration.name);
+        const statement = ts.isBlock(loop.statement) && loop.statement.statements.length === 1
+          ? loop.statement.statements[0] : loop.statement;
+        const define = (node) => builtin(node, ['Object', 'defineProperty'], [
+          (n) => ref(n, target), (n) => ref(n, key),
+          (n) => record(n, {enumerable: truth, get: (v) => element(v, fields, key)}) ||
+            record(n, {get: (v) => element(v, fields, key)}),
+        ]);
+        if (key && !parameters.includes(key) && key.declarations?.length === 1 &&
+          key.declarations[0] === declaration && ts.isExpressionStatement(statement)) {
+          if (ts.isForOfStatement(loop) &&
+            builtin(loop.expression, ['Object', 'keys'], [(n) => ref(n, fields)]) &&
+            define(statement.expression)) return 'export-getters';
+          const terms = split(statement.expression, ts.SyntaxKind.AmpersandAmpersandToken);
+          if (ts.isForInStatement(loop) && ref(loop.expression, fields) && terms.length === 3 &&
+            delegated(terms[0], 'own-property', [(n) => ref(n, fields), (n) => ref(n, key)]) &&
+            ts.isPrefixUnaryExpression(terms[1]) &&
+            terms[1].operator === ts.SyntaxKind.ExclamationToken &&
+            delegated(terms[1].operand, 'own-property', [(n) => ref(n, target), (n) => ref(n, key)]) &&
+            define(terms[2])) return 'export-getters';
+        }
+      }
+    }
+    if (parameters.length === 1 && ts.isBlock(fn.body) && fn.body.statements.length === 2 &&
+      ts.isVariableStatement(fn.body.statements[0]) &&
+      fn.body.statements[0].declarationList.declarations.length === 1 &&
+      ts.isReturnStatement(fn.body.statements[1]) && fn.body.statements[1].expression) {
+      const declaration = fn.body.statements[0].declarationList.declarations[0];
+      const local = ts.isIdentifier(declaration.name) &&
+        checker.getSymbolAtLocation(declaration.name);
+      const choice = declaration.initializer;
+      const leaf = (node, name) => ts.isArrowFunction(node) && !node.modifiers?.length &&
+        node.parameters.length === 0 &&
+        (name ? member(node.body, target, name) : ref(node.body, target));
+      const terms = split(fn.body.statements[1].expression, ts.SyntaxKind.CommaToken);
+      if (local && local !== target && local.declarations?.length === 1 &&
+        local.declarations[0] === declaration && choice && ts.isConditionalExpression(choice) &&
+        ts.isBinaryExpression(choice.condition) &&
+        choice.condition.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+        ref(choice.condition.left, target) && member(choice.condition.right, target, '__esModule') &&
+        leaf(choice.whenTrue, 'default') && leaf(choice.whenFalse) && terms.length === 2 &&
+        delegated(terms[0], 'export-getters', [
+          (n) => ref(n, local), (n) => record(n, {a: (v) => ref(v, local)}),
+        ]) && ref(terms[1], local)) return 'default-interop';
+    }
+    if (parameters.length === 1 && value) {
+      const terms = split(value, ts.SyntaxKind.CommaToken);
+      const empty = (node) => ts.isArrayLiteralExpression(node) && node.elements.length === 0;
+      const set = (node, name) => assignment(node) && member(node.left, target, name) &&
+        empty(node.right);
+      if (terms.length === 3 && set(terms[0], 'paths') &&
+        ts.isBinaryExpression(terms[1]) &&
+        terms[1].operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+        member(terms[1].left, target, 'children') && set(unparen(terms[1].right), 'children') &&
+        ref(terms[2], target)) return 'module-metadata';
+    }
+    if (parameters.length === 1 && ts.isBlock(fn.body) &&
+      fn.body.statements.every(ts.isExpressionStatement)) {
+      const terms = fn.body.statements.flatMap((s) => split(s.expression, ts.SyntaxKind.CommaToken));
+      const marker = (node, key, test) => builtin(node, ['Object', 'defineProperty'], [
+        (n) => ref(n, target), key, (n) => record(n, {value: test}),
+      ]);
+      const guard = terms.length === 2 &&
+        split(terms[0], ts.SyntaxKind.AmpersandAmpersandToken);
+      if (guard?.length === 3 && ts.isBinaryExpression(guard[0]) &&
+        guard[0].operatorToken.kind === ts.SyntaxKind.GreaterThanToken &&
+        ts.isStringLiteral(guard[0].left) && guard[0].left.text === 'u' &&
+        ts.isTypeOfExpression(guard[0].right) &&
+        intrinsic(guard[0].right.expression, ['Symbol']) &&
+        intrinsic(guard[1], ['Symbol', 'toStringTag']) &&
+        marker(guard[2], (n) => intrinsic(n, ['Symbol', 'toStringTag']),
+          (n) => ts.isStringLiteral(n) && n.text === 'Module') &&
+        marker(terms[1], (n) => ts.isStringLiteral(n) && n.text === '__esModule', truth))
+        return 'module-marker';
+    }
   }
+  let changed;
+  do {
+    changed = false;
+    for (const {left, right} of definitions) {
+      if (helpers.has(left.name.text)) continue;
+      const role = roleFor(right);
+      if (role) {
+        helpers.set(left.name.text, {role, arity: right.parameters.length});
+        changed = true;
+      }
+    }
+  } while (changed);
   helperProfiles.set(runtime, helpers);
   return helpers;
 }
@@ -1056,6 +1198,14 @@ function runtimeHelpers(runtime) {
 function moduleDependencies(entry, runtime) {
   return atStage('dependency-binding', () => {
     const parameter = entry.node.parameters[2];
+    for (const node of visit(entry.node.body, (n) => dynamicScope(n) ||
+      (identifier(n, 'arguments') && !inertPropertyName(n)))) {
+      if (!ts.isIdentifier(node)) unsupported();
+      let owner = node.parent;
+      while (owner !== entry.node && (!ts.isFunctionLike(owner) || ts.isArrowFunction(owner)))
+        owner = owner.parent;
+      if (owner === entry.node && !ts.isArrowFunction(owner)) unsupported();
+    }
     if (!parameter) return { ids: [], captured: [], shadowed: [] };
     if (!ts.isIdentifier(parameter.name) || parameter.initializer ||
       parameter.dotDotDotToken || parameter.questionToken || parameter.modifiers?.length)
@@ -1064,15 +1214,6 @@ function moduleDependencies(entry, runtime) {
     const binding = checker.getSymbolAtLocation(parameter.name);
     if (!binding || binding.declarations?.length !== 1 || binding.declarations[0] !== parameter)
       unsupported();
-    for (const node of visit(entry.node.body, (n) => ts.isWithStatement(n) ||
-      (ts.isCallExpression(n) && identifier(unparen(n.expression), 'eval')) ||
-      (identifier(n, 'arguments') && !inertPropertyName(n)))) {
-      if (!ts.isIdentifier(node)) unsupported();
-      let owner = node.parent;
-      while (owner !== entry.node && (!ts.isFunctionLike(owner) || ts.isArrowFunction(owner)))
-        owner = owner.parent;
-      if (owner === entry.node && !ts.isArrowFunction(owner)) unsupported();
-    }
     const ids = new Set();
     const capturedCalls = [];
     const shadowed = [];
@@ -1106,7 +1247,9 @@ function moduleDependencies(entry, runtime) {
       if (ts.isPropertyAccessExpression(parent) && parent.expression === expression &&
         !parent.questionDotToken && helpers.has(parent.name.text) &&
         ts.isCallExpression(parent.parent) && parent.parent.expression === parent &&
-        !parent.parent.questionDotToken)
+        !parent.parent.questionDotToken &&
+        parent.parent.arguments.length === helpers.get(parent.name.text).arity &&
+        !parent.parent.arguments.some(ts.isSpreadElement))
         continue;
       unsupported();
     }
