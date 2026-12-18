@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { buildContract } from '../src/config/deployment.js';
@@ -76,6 +76,12 @@ function executeProof(cleanupOnly) {
   if (cleanupOnly) return cleanup();
   assert.ok(token, 'The approved ephemeral package-read token is required.');
   const configuration = proofConfiguration(process.env.PROOF_REVISION);
+  assert.equal(
+    execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+    configuration.SOURCE_REVISION,
+    'Checked-out source differs from the approved PR head.',
+  );
+  let imageId;
   const runtime = {
     ...configuration,
     APP_ENV: 'production',
@@ -105,7 +111,7 @@ function executeProof(cleanupOnly) {
         '-e',
         `${key}=${value}`,
       ]),
-      image,
+      imageId,
     ]).output.trim();
   try {
     assert.deepEqual(ownedContainers(), []);
@@ -141,6 +147,8 @@ function executeProof(cleanupOnly) {
     const inspect = docker(['image', 'inspect', image], { rejectToken: true }).output;
     docker(['history', '--no-trunc', '--format', '{{.CreatedBy}}', image], { rejectToken: true });
     const [metadata] = JSON.parse(inspect);
+    assert.match(metadata.Id, /^sha256:[a-f0-9]{64}$/);
+    imageId = metadata.Id;
     assert.equal(metadata.Config.User, 'node');
     assert.equal(
       metadata.Config.Labels['org.opencontainers.image.revision'],
@@ -159,6 +167,7 @@ function executeProof(cleanupOnly) {
       const fs = require('node:fs');
       const { createHash } = require('node:crypto');
       (async () => {
+        assert.notEqual(process.getuid(), 0, 'Runtime must be non-root.');
         const built = JSON.parse(fs.readFileSync('.hosting-build.json', 'utf8'));
         assert.deepEqual(built.contract, ${JSON.stringify(buildContract(configuration))});
         assert.equal(fs.readFileSync('.next/BUILD_ID', 'utf8').trim(), process.env.SOURCE_REVISION);
