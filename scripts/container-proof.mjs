@@ -25,7 +25,13 @@ export function assertTokenAbsent(output, token) {
   assert.ok(!token || !output.includes(token), 'Token leaked into image metadata.');
 }
 
-function executeProof(cleanupOnly) {
+export function executeProof(
+  cleanupOnly,
+  {
+    spawn = spawnSync,
+    readRevision = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  } = {},
+) {
   assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This proof runs only on its hosted CI job.');
   assert.match(process.env.GITHUB_RUN_ID || '', /^\d+$/);
   assert.match(process.env.GITHUB_RUN_ATTEMPT || '', /^\d+$/);
@@ -40,7 +46,7 @@ function executeProof(cleanupOnly) {
     DOCKER_BUILDKIT: '1',
   };
   const docker = (args, { timeout = 60_000, env = {}, rejectToken = false } = {}) => {
-    const result = spawnSync('docker', args, {
+    const result = spawn('docker', args, {
       env: { ...dockerEnvironment, ...env },
       encoding: 'utf8',
       timeout,
@@ -62,6 +68,23 @@ function executeProof(cleanupOnly) {
       .filter(Boolean);
   const ownedImages = () =>
     docker(['image', 'ls', '-q', '--filter', `reference=${image}`]).output.trim();
+  const diagnostics = () => {
+    for (const id of ownedContainers()) {
+      assert.match(id, /^[a-f0-9]{12,64}$/);
+      for (const [kind, args] of [
+        ['state', ['container', 'inspect', '--format', '{{json .State}}', id]],
+        ['bootLogs', ['logs', id]],
+      ]) {
+        try {
+          console.log(JSON.stringify({ diagnostic: kind, container: id, output: docker(args).output }));
+        } catch (error) {
+          console.error(
+            redactProofOutput(`Container ${kind} collection failed: ${error.message}`, token),
+          );
+        }
+      }
+    }
+  };
   const cleanup = () => {
     const containers = ownedContainers();
     for (const id of containers) {
@@ -77,7 +100,7 @@ function executeProof(cleanupOnly) {
   assert.ok(token, 'The approved ephemeral package-read token is required.');
   const configuration = proofConfiguration(process.env.PROOF_REVISION);
   assert.equal(
-    execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+    readRevision(),
     configuration.SOURCE_REVISION,
     'Checked-out source differs from the approved PR head.',
   );
@@ -113,6 +136,7 @@ function executeProof(cleanupOnly) {
       ]),
       imageId,
     ]).output.trim();
+  let failure;
   try {
     assert.deepEqual(ownedContainers(), []);
     assert.equal(ownedImages(), '');
@@ -240,10 +264,23 @@ function executeProof(cleanupOnly) {
       console.log(JSON.stringify({ negativeBoot: name, exitCode: 1, reason }));
     }
   } catch (error) {
+    failure = error;
     console.error(redactProofOutput(error.message, token));
+    try {
+      diagnostics();
+    } catch (diagnosticError) {
+      console.error(
+        redactProofOutput(`Container diagnostic collection failed: ${diagnosticError.message}`, token),
+      );
+    }
     throw error;
   } finally {
-    cleanup();
+    try {
+      cleanup();
+    } catch (cleanupError) {
+      if (!failure) throw cleanupError;
+      console.error(redactProofOutput(`Container cleanup failed: ${cleanupError.message}`, token));
+    }
   }
 }
 

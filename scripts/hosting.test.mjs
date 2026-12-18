@@ -14,7 +14,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { buildContract, productionSafetyIssues } from '../src/config/deployment.js';
 import { runSchedule } from './cron-runner.mjs';
-import { assertTokenAbsent, proofConfiguration, redactProofOutput } from './container-proof.mjs';
+import {
+  assertTokenAbsent,
+  executeProof,
+  proofConfiguration,
+  redactProofOutput,
+} from './container-proof.mjs';
 
 const release = {
   SOURCE_REVISION: 'a'.repeat(40),
@@ -24,6 +29,91 @@ const release = {
 };
 
 describe('portable release contract', () => {
+  it.each([false, true])(
+    'retains a failed positive boot before cleanup (secondary failures: %s)',
+    (secondaryFailures) => {
+      const revision = 'a'.repeat(40);
+      const token = 'synthetic-package-token';
+      for (const [key, value] of Object.entries({
+        GITHUB_ACTIONS: 'true',
+        GITHUB_RUN_ID: '123',
+        GITHUB_RUN_ATTEMPT: '1',
+        PROOF_REVISION: revision,
+        CONTAINER_PROOF_TOKEN: token,
+      })) {
+        vi.stubEnv(key, value);
+      }
+      const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const commands = [];
+      let containerExists = false;
+      let imageExists = false;
+      const spawn = (_command, args) => {
+        const command = args.slice(0, 2).join(' ');
+        commands.push(command);
+        const result = (stdout = '', status = 0) => ({ stdout, stderr: '', status });
+        if (command === 'container ls') return result(containerExists ? 'c'.repeat(64) : '');
+        if (command === 'image ls') return result(imageExists ? 'd'.repeat(12) : '');
+        if (args[0] === 'build') {
+          imageExists = true;
+          return result();
+        }
+        if (command === 'image inspect') {
+          return result(
+            JSON.stringify([
+              {
+                Id: `sha256:${'d'.repeat(64)}`,
+                Config: { User: 'node', Labels: { 'org.opencontainers.image.revision': revision } },
+                RootFS: { Layers: [] },
+              },
+            ]),
+          );
+        }
+        if (args[0] === 'run') {
+          containerExists = true;
+          return result('c'.repeat(64));
+        }
+        if (args[0] === 'exec') return result('container is not running', 1);
+        if (command === 'container inspect') {
+          return secondaryFailures ? result('state unavailable', 1) : result('{"ExitCode":1}');
+        }
+        if (args[0] === 'logs') return result(`INTENDED_POSITIVE_BOOT_FAILURE ${token}`);
+        if (command === 'container rm') {
+          if (secondaryFailures) return result('removal unavailable', 1);
+          containerExists = false;
+        }
+        if (command === 'image rm') imageExists = false;
+        return result();
+      };
+      try {
+        expect(() => executeProof(false, { spawn, readRevision: () => revision })).toThrow(
+          /Docker exec failed.*\ncontainer is not running/,
+        );
+        const printed = output.mock.calls.flat().join('\n');
+        expect(printed).toContain('INTENDED_POSITIVE_BOOT_FAILURE [REDACTED]');
+        expect(printed).not.toContain(token);
+        expect(commands.indexOf(`logs ${'c'.repeat(64)}`)).toBeLessThan(
+          commands.indexOf('container rm'),
+        );
+        expect(commands).toContain('container inspect');
+        expect(commands).toContain('container rm');
+        if (secondaryFailures) {
+          expect(errors.mock.calls.flat().join('\n')).toMatch(
+            /state collection failed[\s\S]*cleanup failed/,
+          );
+        } else {
+          expect(printed).toContain('"cleanup":"verified"');
+          expect(containerExists).toBe(false);
+          expect(imageExists).toBe(false);
+        }
+      } finally {
+        output.mockRestore();
+        errors.mockRestore();
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it('keeps the hosted container fixture production-safe and removes package tokens from diagnostics', () => {
     const configuration = proofConfiguration('a'.repeat(40));
     expect(productionSafetyIssues({ ...configuration, APP_ENV: 'production' })).toEqual([]);
