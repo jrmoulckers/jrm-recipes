@@ -13,9 +13,10 @@ publication approvals accepting possible preview attempts. Current CI-first sour
 refresh is review-only; publication does not authorize merge, provisioning, secret
 access, data transfer, deployment, DNS or activation.
 The independent [#1260](https://github.com/jrmoulckers/jrm-recipes/pull/1260)
-quota-policy proposal owns Git-deployment suppression, warming/watcher removal and
-bounded production verification. This preparation neither activates nor replaces it.
-Do not infer suppression from an older branch's configuration.
+quota policy has landed in the repository: Git-deployment suppression,
+warming/watcher removal and bounded production verification are preserved here.
+That source state does not attest provider settings or activate a bug-bash release
+batch. This preparation neither activates nor replaces those operational decisions.
 
 ## Release inputs
 
@@ -73,6 +74,33 @@ For private package restore, optionally mount an approved npm configuration with
 Record the resulting immutable image digest, build log, source revision and public
 configuration fingerprint. Pin/review the base image digest in release tooling
 before publication; the Dockerfile's version tag alone is not immutable.
+
+### Bounded synthetic container proof
+
+The PR-specific `container-proof.yml` workflow runs only for same-repository
+PR #1262 on a fresh hosted runner, checking out its exact head. It builds the actual
+Dockerfile with a frozen dependency restore and no restored Docker/pnpm cache.
+The explicitly approved ephemeral `GITHUB_TOKEN` has `packages: read` only beyond
+checkout's `contents: read`; it reaches dependency installation through the existing
+BuildKit `npmrc` secret mount at `/root/.npmrc`. No host credential file is written,
+and no token is passed as a Docker build argument or retained as an artifact.
+The separate Actions key and every application setting are synthetic fixtures.
+
+The helper records build/base-image provenance, the local image ID and layers, then
+checks the non-root runtime, release contract, traced image processing, generated
+assets and HTTP liveness/service worker under `--network none`, with no host ports.
+Four negative boots must refuse revision drift, key drift, missing retention and
+the production validation bypass. It checks that secret mounts are absent from
+the runtime and removes only its run/attempt-labelled containers and image, with
+an additional unconditional cleanup step. Build cache lives only on the disposable
+hosted runner; there is no cache export, image push or image artifact.
+
+This proves only the synthetic image paths actually exercised. The unreachable
+fixture database and Clerk domain are not integration tests; readiness, real
+authentication, private PostgreSQL, Azure, recovery inventory, production key/public
+configuration parity, deployment coupling and live switching remain separate gates.
+Ordinary application CI also runs after source reconciliation and is not a
+substitute for this container proof. Neither workflow authorizes deployment or merge.
 
 `infra/azure/main.bicep` targets an **existing reviewed resource group, managed
 environment, registry, managed identity and Key Vault**. It does not establish

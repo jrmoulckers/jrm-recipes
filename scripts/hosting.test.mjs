@@ -14,6 +14,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { buildContract, productionSafetyIssues } from '../src/config/deployment.js';
 import { runSchedule } from './cron-runner.mjs';
+import { assertTokenAbsent, proofConfiguration, redactProofOutput } from './container-proof.mjs';
 
 const release = {
   SOURCE_REVISION: 'a'.repeat(40),
@@ -23,6 +24,41 @@ const release = {
 };
 
 describe('portable release contract', () => {
+  it('keeps the hosted container fixture production-safe and removes package tokens from diagnostics', () => {
+    const configuration = proofConfiguration('a'.repeat(40));
+    expect(productionSafetyIssues({ ...configuration, APP_ENV: 'production' })).toEqual([]);
+    expect(buildContract(configuration).revision).toBe('a'.repeat(40));
+    expect(configuration).not.toHaveProperty('SKIP_ENV_VALIDATION');
+    expect(configuration).not.toHaveProperty('NEXT_PUBLIC_DEV_AUTH_BYPASS');
+    expect(() => proofConfiguration('main')).toThrow(/Git SHA/);
+    const token = 'synthetic-package-token';
+    expect(redactProofOutput(`first ${token}\nsecond ${token}`, token)).toBe(
+      'first [REDACTED]\nsecond [REDACTED]',
+    );
+    expect(redactProofOutput('ordinary build diagnostic', token)).toBe('ordinary build diagnostic');
+    expect(() => assertTokenAbsent(`image ${token}`, token)).toThrow(/Token leaked/);
+    expect(() => assertTokenAbsent('safe image metadata', token)).not.toThrow();
+  });
+
+  it('scopes the separate container job to the approved PR head and step-local token', () => {
+    const workflow = readFileSync('.github/workflows/container-proof.yml', 'utf8');
+    expect(workflow).toMatch(/^on:\r?\n {2}pull_request:/m);
+    expect(workflow).toContain('github.event.pull_request.number == 1262 &&');
+    expect(workflow).toContain(
+      'github.event.pull_request.head.repo.full_name == github.repository',
+    );
+    expect(workflow).toContain('ref: ${{ github.event.pull_request.head.sha }}');
+    expect(workflow).toContain('PROOF_REVISION: ${{ github.event.pull_request.head.sha }}');
+    expect(workflow).toContain('persist-credentials: false');
+    expect(workflow).toMatch(
+      /- name: Build actual Dockerfile[^\n]*\n {8}env:\n {10}CONTAINER_PROOF_TOKEN: \$\{\{ github.token \}\}/,
+    );
+    expect(workflow).toContain("if: always() && steps.checkout.outcome == 'success'");
+    expect(workflow).toContain('run: node scripts/container-proof.mjs cleanup');
+    expect(workflow).not.toMatch(/pull_request_target|workflow_dispatch|upload-artifact|secrets:|write/);
+    expect(readFileSync('.github/workflows/ci.yml', 'utf8')).not.toContain('needs: container');
+  });
+
   it('rejects identity drift and unsafe canonical origins', () => {
     expect(buildContract(release).revision).toBe(release.SOURCE_REVISION);
     expect(() => buildContract({ ...release, GITHUB_SHA: 'b'.repeat(40) })).toThrow(/disagrees/);
